@@ -1443,8 +1443,26 @@
       function startOrbit() {
         setMode("orbit");
         if (orbit) {
-          orbit.target.set(CENTER.x, 0.5, CENTER.z);
-          camera.position.set(CENTER.x + 38, 40, CENTER.z + 40);
+          // Rodrigo's top view (Dec 7): Overview opens on the whole
+          // lab seen from above, exactly as in his photo — the long
+          // axis horizontal and filling the frame, factory / Projects
+          // end to the left, Lobby / Showroom end to the right, the
+          // named rooms along the top (the south wall), the corridor
+          // below them and the open floor running off the bottom.
+          // The camera sits high due north of the lab (+Z) and
+          // tilted 35° down from vertical, which puts +X to the
+          // right and -Z up-screen; it aims at the room strip
+          // (Z ≈ 4) and its distance scales with the window's aspect
+          // so the strip's full width (X -66.8…25.0) fills the frame
+          // the same way on any screen. From here orbiting and
+          // zooming stay free, exactly as before.
+          var cx = -22.5, cz = 4;
+          var tilt = 35 * Math.PI / 180;
+          var r = 72 / camera.aspect;
+          if (r < 30) r = 30;
+          if (r > 165) r = 165;
+          orbit.target.set(cx, 0.5, cz);
+          camera.position.set(cx, 0.5 + r * Math.cos(tilt), cz + r * Math.sin(tilt));
           orbit.update();
         }
       }

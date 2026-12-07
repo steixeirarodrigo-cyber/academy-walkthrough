@@ -318,11 +318,11 @@
 
     <nav id="viewBar" class="plate" aria-label="Viewpoints">
       <span class="vb-label">Go to:</span>
-      <button type="button" data-vp="0" aria-pressed="false">Start</button>
-      <button type="button" data-vp="1" aria-pressed="false">Robot Dog</button>
+      <button type="button" data-vp="0" aria-pressed="false">Lobby</button>
+      <button type="button" data-vp="1" aria-pressed="false">Showroom</button>
       <button type="button" data-vp="2" aria-pressed="false">Training Center</button>
-      <button type="button" data-vp="3" aria-pressed="false">Collaboration</button>
-      <button type="button" data-vp="4" aria-pressed="false">Robot Arms</button>
+      <button type="button" data-vp="3" aria-pressed="false">Collaboration Space</button>
+      <button type="button" data-vp="4" aria-pressed="false">Projects &amp; Acceleration</button>
     </nav>
 
     <div id="fade" aria-hidden="true"></div>
@@ -871,8 +871,8 @@
          (or press 1–5) and the viewer is taken to that exact spot,
          facing that exact direction — in Walk mode and in VR alike.
          Each yaw was computed from its position toward its subject:
-         1 Start: the spawn corner of the Lobby, facing Matt.
-         2 Robot Dog: just south-east of the dog's patrol stretch in
+         1 Lobby: the spawn corner of the Lobby, facing Matt.
+         2 Showroom: just south-east of the dog's patrol stretch in
            the Lobby (dog home ≈ X -6.3, Z 0; it walks east and turns
            there), close enough to watch it walk and turn.
          3 Training Center: OUTSIDE the training room, out in the
@@ -887,7 +887,7 @@
            inside the café and was moved out; the second hugged the
            front wall and was moved north-west into the corridor at
            the spot Rodrigo marked, Dec 4.)
-         4 Collaboration: on the open corridor BETWEEN
+         4 Collaboration Space: on the open corridor BETWEEN
            Manufacturing (west) and the Training Center (east),
            standing IN FRONT OF the Collaboration space — the
            glass-walled area of long shared tables (X ≈ -27.5…-15.7,
@@ -897,7 +897,7 @@
            is measured clear floor with open floor on every side
            (the one corridor kiosk stands ~2 m east, clear of the
            sightline), so the visitor walks away freely.
-         5 Robot Arms: on the big open floor NORTH of the
+         5 Projects & Acceleration: on the big open floor NORTH of the
            robot-arms conveyor cell in Manufacturing, across the
            green floor line (Z ≈ -4.27) from the cell and roughly
            level in X with the Training Center spot, facing
@@ -909,15 +909,15 @@
            of the modular stations; Rodrigo marked this spot across
            the green line, Dec 4.)
            (Order note, Dec 4: the tour runs sequentially — Lobby,
-           Showroom, Training Center, Collaboration, then the
-           factory — so Collaboration is stop 4 and Robot Arms,
-           the factory point, is stop 5, last.) */
+           Showroom, Training Center, Collaboration Space, then the
+           factory — so Collaboration Space is stop 4 and Projects &
+           Acceleration, the factory point, is stop 5, last.) */
       var VIEWPOINTS = [
-        { name: "Start",           x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw },
-        { name: "Robot Dog",       x: -4.9,  z: -2.4,  yaw: 2.712 },
-        { name: "Training Center", x: -13.6, z: -0.9,  yaw: -0.337 },
-        { name: "Collaboration",   x: -21.6, z: -1.6,  yaw: 0 },
-        { name: "Robot Arms",      x: -39.2, z: -1.9,  yaw: 1.054 }
+        { name: "Lobby",                 x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw },
+        { name: "Showroom",              x: -4.9,  z: -2.4,  yaw: 2.712 },
+        { name: "Training Center",       x: -13.6, z: -0.9,  yaw: -0.337 },
+        { name: "Collaboration Space",   x: -21.6, z: -1.6,  yaw: 0 },
+        { name: "Projects & Acceleration", x: -39.2, z: -1.9, yaw: 1.054 }
       ];
       var currentViewpoint = 0;
 

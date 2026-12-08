@@ -1021,6 +1021,60 @@
       }
       var dogGroup = null, dogBob = null, dogLegs = null, dogAnim = null;
 
+      /* ================= the humanoid and its tote ===================
+         The white-and-black humanoid stands in the demo cell north of
+         the dog (about X -3.5, Z 3.0), holding a blue tote, with the
+         staging table beside it to the southwest and a small
+         steel-top cabinet across the cell to the east. Like the dog
+         it is fused into the single export and its materials are
+         shared, so it is separated GEOMETRICALLY: every triangle
+         belonging to this region (all three vertices inside, a
+         majority of them, or its centroid — see triInHumRegion) is
+         pooled, split into connected
+         pieces and classified in buildHumanoid — tote pieces, the
+         staging table's leg that reaches into the region (handed
+         back to the static scene), the figure's two legs, and the
+         rest as the body: one rigid piece above the hip line that
+         bows forward, hands and all, to place the tote. */
+      var HUM_REGION = { minX: -4.62, maxX: -3.05, minY: -0.02, maxY: 2.15, minZ: 2.15, maxZ: 3.45 };
+      function triInHumRegion(P, t) {
+        // pooled when the triangle belongs to the region: all three
+        // vertices inside, a majority of them (two of three), or its
+        // centroid inside — so a boundary triangle that merely clips
+        // the region's edge can never silently drop out of the pool
+        // and shrink the figure (the pieces are classified whole in
+        // buildHumanoid, and anything that is not the figure or its
+        // tote is handed back to the static scene as furniture)
+        var o = t * 9, inside = 0;
+        var cx = 0, cy = 0, cz = 0;
+        for (var k = 0; k < 9; k += 3) {
+          var vx = P[o + k], vy = P[o + k + 1], vz = P[o + k + 2];
+          cx += vx; cy += vy; cz += vz;
+          if (vx >= HUM_REGION.minX && vx <= HUM_REGION.maxX &&
+              vy >= HUM_REGION.minY && vy <= HUM_REGION.maxY &&
+              vz >= HUM_REGION.minZ && vz <= HUM_REGION.maxZ) inside++;
+        }
+        if (inside >= 2) return true;
+        cx /= 3; cy /= 3; cz /= 3;
+        return cx >= HUM_REGION.minX && cx <= HUM_REGION.maxX &&
+               cy >= HUM_REGION.minY && cy <= HUM_REGION.maxY &&
+               cz >= HUM_REGION.minZ && cz <= HUM_REGION.maxZ;
+      }
+      var humGroup = null, humBob = null, humBody = null, humLegs = null, toteGroup = null, humAnim = null;
+      // the figure's ground centre (between its feet) and its authored
+      // facing: it stands facing the tote it holds, west-southwest
+      var HUM_ORIGIN = { x: -3.54, z: 2.95 };
+      var HUM_F0 = { x: -0.848, z: -0.530 };
+      var HUM_YAW0 = Math.atan2(-HUM_F0.z, HUM_F0.x);
+      function humYawFor(fx, fz) { return Math.atan2(-fz, fx) - HUM_YAW0; }
+      // leg swing axis: horizontal, perpendicular to the authored
+      // facing, in the figure's local space
+      var HUM_LEG_AXIS = new THREE.Vector3(HUM_F0.z, 0, -HUM_F0.x).normalize();
+      // hip line height: the upper body (torso, arms and hands)
+      // bows forward around this line to set the tote down, so the
+      // box is placed by the body turning, never by a hand dropping
+      var HUM_HIP_Y = 0.98;
+
       /* ================= Matt, presenting ============================
          The detailed Matt figure (the matt_* materials — bald,
          glasses with clear lenses, striped quarter-zip) stands at
@@ -2153,6 +2207,368 @@
         }
       }
 
+      /* ================= build the humanoid ==========================
+         Splits the pooled region triangles into connected pieces and
+         classifies each piece whole: tote (ONLY the pieces in the
+         tote's own materials — the white gripper fingers and wrist
+         spheres that reach inside the tote's outline are the
+         figure's own hands and stay with the body, so a hand can
+         never be carried away with the box), furniture (floor-flat scraps and the
+         staging table's northeast leg — returned to the caller and
+         put back into the static scene), one of the two legs (pieces
+         below the hip line, split by side) or the rigid body. The
+         figure is rebuilt as humGroup (position + heading) -> humBob
+         (walk bounce) -> body meshes + one hip pivot per leg; the
+         tote is its own group, recentered on its base centre so the
+         animation can carry it and set it down by position alone. */
+      function buildHumanoid(tris, mats) {
+        var furniture = [];
+        if (!tris.length) {
+          // never fail silently: an empty pool would leave the
+          // authored figure standing frozen in the static scene
+          console.warn("[humanoid] pooled 0 triangles from the belt-cell region — the figure cannot be animated and stays as authored.");
+          return furniture;
+        }
+        var i, j;
+        // connected components by shared vertex position (as the dog)
+        var vId = new Map(), parent = [], triVerts = [];
+        function vid(x, y, z) {
+          var k = Math.round(x * 8192) + "," + Math.round(y * 8192) + "," + Math.round(z * 8192);
+          var id = vId.get(k);
+          if (id === undefined) { id = parent.length; vId.set(k, id); parent.push(id); }
+          return id;
+        }
+        function findRoot(a) { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; }
+        function union(a, b) { a = findRoot(a); b = findRoot(b); if (a !== b) parent[a] = b; }
+        for (i = 0; i < tris.length; i++) {
+          var pp = tris[i].p;
+          var va = vid(pp[0], pp[1], pp[2]), vb = vid(pp[3], pp[4], pp[5]), vc = vid(pp[6], pp[7], pp[8]);
+          triVerts.push([va, vb, vc]);
+          union(va, vb); union(vb, vc);
+        }
+        var comps = new Map();
+        for (i = 0; i < tris.length; i++) {
+          var r = findRoot(triVerts[i][0]);
+          if (!comps.has(r)) comps.set(r, []);
+          comps.get(r).push(i);
+        }
+
+        var compClass = [];
+        var toteBox = { minX: 1e9, maxX: -1e9, minY: 1e9, maxY: -1e9, minZ: 1e9, maxZ: -1e9 };
+        comps.forEach(function (list) {
+          var mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9, mnz = 1e9, mxz = -1e9, toteMat = false;
+          for (var q = 0; q < list.length; q++) {
+            var tr = tris[list[q]];
+            if (tr.mat.indexOf("tote") >= 0) toteMat = true;
+            var p2 = tr.p;
+            for (var j2 = 0; j2 < 9; j2 += 3) {
+              if (p2[j2] < mnx) mnx = p2[j2];
+              if (p2[j2] > mxx) mxx = p2[j2];
+              if (p2[j2 + 1] < mny) mny = p2[j2 + 1];
+              if (p2[j2 + 1] > mxy) mxy = p2[j2 + 1];
+              if (p2[j2 + 2] < mnz) mnz = p2[j2 + 2];
+              if (p2[j2 + 2] > mxz) mxz = p2[j2 + 2];
+            }
+          }
+          var cx = (mnx + mxx) / 2, cy = (mny + mxy) / 2, cz = (mnz + mxz) / 2;
+          var cls;
+          if (toteMat) {
+            cls = "tote";
+            if (mnx < toteBox.minX) toteBox.minX = mnx;
+            if (mxx > toteBox.maxX) toteBox.maxX = mxx;
+            if (mny < toteBox.minY) toteBox.minY = mny;
+            if (mxy > toteBox.maxY) toteBox.maxY = mxy;
+            if (mnz < toteBox.minZ) toteBox.minZ = mnz;
+            if (mxz > toteBox.maxZ) toteBox.maxZ = mxz;
+          } else if (mxy <= 0.05 || (mxy <= 0.86 && cx <= -3.92 && cz <= 2.56)) {
+            cls = "furniture";
+            for (var q2 = 0; q2 < list.length; q2++) furniture.push(tris[list[q2]]);
+          } else if (cy < 0.88) {
+            cls = cz < HUM_ORIGIN.z ? "legR" : "legL";
+          } else {
+            cls = "body";
+          }
+          compClass.push({ list: list, cls: cls });
+        });
+        // one build-time line, always: the pooled-triangle count
+        // and how the pieces classified, so a pool or classification
+        // failure is visible in the console instead of leaving a
+        // silently frozen figure behind
+        var clsCount = {};
+        compClass.forEach(function (cc) { clsCount[cc.cls] = (clsCount[cc.cls] || 0) + cc.list.length; });
+        console.warn("[humanoid] pooled " + tris.length + " triangles in " + compClass.length +
+          " pieces — tote " + (clsCount.tote || 0) + ", body " + (clsCount.body || 0) +
+          ", legL " + (clsCount.legL || 0) + ", legR " + (clsCount.legR || 0) +
+          ", furniture " + (clsCount.furniture || 0) + ".");
+        if (toteBox.minX > 1e8) {
+          console.warn("[humanoid] WARNING: no tote piece classified among the " + tris.length +
+            " pooled triangles — the work loop cannot start; the figure stays as authored.");
+          // no tote found — hand everything back so the scene stays
+          // exactly as authored rather than losing the figure
+          compClass.forEach(function (cc) {
+            if (cc.cls === "furniture") return;
+            for (var q3 = 0; q3 < cc.list.length; q3++) furniture.push(tris[cc.list[q3]]);
+          });
+          return furniture;
+        }
+
+        /* The authored tote hangs in the grippers TILTED: measured
+           against the export, its four bottom corners span 4.6 cm
+           in height — the bottom face sits ~7° off level — so
+           placed exactly as authored it comes down rocking on one
+           corner instead of sitting flat. Before anything else is
+           measured from it, the tote is squared up: a plane is
+           fitted through its bottom corners and the piece is
+           rotated about its own base centre until that plane is
+           exactly level, then yawed until its long side runs
+           exactly across the figure's facing (square in the grip).
+           The grip offset, held height, lean solver and both stand
+           points below are all computed from the squared tote, so
+           the box hangs level, is carried level, and — with the
+           figure facing each station squarely (below) — sets down
+           flat and straight with the tabletop at both stations. */
+        (function squareTote() {
+          var toteTris = [];
+          compClass.forEach(function (cc) {
+            if (cc.cls !== "tote") return;
+            for (var q = 0; q < cc.list.length; q++) toteTris.push(tris[cc.list[q]]);
+          });
+          if (!toteTris.length) return;
+          var tMinY = 1e9, i2, j5;
+          for (i2 = 0; i2 < toteTris.length; i2++) {
+            var tp = toteTris[i2].p;
+            for (j5 = 1; j5 < 9; j5 += 3) if (tp[j5] < tMinY) tMinY = tp[j5];
+          }
+          // the bottom corners: distinct vertex positions within
+          // 6 cm of the lowest point (the next vertices up the
+          // tote's walls sit well clear of that band in this export)
+          var seen = {}, corners = [];
+          for (i2 = 0; i2 < toteTris.length; i2++) {
+            var tp2 = toteTris[i2].p;
+            for (j5 = 0; j5 < 9; j5 += 3) {
+              if (tp2[j5 + 1] > tMinY + 0.06) continue;
+              var key = Math.round(tp2[j5] * 2000) + "," + Math.round(tp2[j5 + 1] * 2000) + "," + Math.round(tp2[j5 + 2] * 2000);
+              if (seen[key]) continue;
+              seen[key] = true;
+              corners.push([tp2[j5], tp2[j5 + 1], tp2[j5 + 2]]);
+            }
+          }
+          if (corners.length < 3) return;
+          // least-squares plane y = a*x + b*z + c through the corners
+          var Nc = corners.length, Sx = 0, Sz = 0, Sy = 0, Sxx = 0, Sxz = 0, Szz = 0, Sxy = 0, Szy = 0;
+          corners.forEach(function (cn) {
+            Sx += cn[0]; Sz += cn[2]; Sy += cn[1];
+            Sxx += cn[0] * cn[0]; Sxz += cn[0] * cn[2]; Szz += cn[2] * cn[2];
+            Sxy += cn[0] * cn[1]; Szy += cn[2] * cn[1];
+          });
+          function det3(m) {
+            return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+          }
+          var M = [Sxx, Sxz, Sx, Sxz, Szz, Sz, Sx, Sz, Nc];
+          var dM = det3(M);
+          if (Math.abs(dM) < 1e-9) return;
+          var pa = det3([Sxy, Sxz, Sx, Szy, Szz, Sz, Sy, Sz, Nc]) / dM;
+          var pb = det3([Sxx, Sxy, Sx, Sxz, Szy, Sz, Sx, Sy, Nc]) / dM;
+          var qLevel = new THREE.Quaternion().setFromUnitVectors(
+            new THREE.Vector3(-pa, 1, -pb).normalize(), new THREE.Vector3(0, 1, 0));
+          var piv = new THREE.Vector3(
+            (toteBox.minX + toteBox.maxX) / 2, tMinY, (toteBox.minZ + toteBox.maxZ) / 2);
+          // yaw: level the corners, read the footprint's long axis
+          // off them, and square it across the figure's facing
+          var lc = corners.map(function (cn) {
+            return new THREE.Vector3(cn[0], cn[1], cn[2]).sub(piv).applyQuaternion(qLevel);
+          });
+          var mx = 0, mz = 0;
+          lc.forEach(function (v) { mx += v.x; mz += v.z; });
+          mx /= lc.length; mz /= lc.length;
+          var sxx = 0, szz = 0, sxz = 0;
+          lc.forEach(function (v) {
+            var dx = v.x - mx, dz = v.z - mz;
+            sxx += dx * dx; szz += dz * dz; sxz += dx * dz;
+          });
+          var phi = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+          var phiD = Math.atan2(HUM_F0.z, HUM_F0.x) + Math.PI / 2;
+          var rho = phi - phiD;
+          while (rho > Math.PI / 2) rho -= Math.PI;
+          while (rho < -Math.PI / 2) rho += Math.PI;
+          var qTot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rho).multiply(qLevel);
+          var v3 = new THREE.Vector3(), n3 = new THREE.Vector3();
+          for (i2 = 0; i2 < toteTris.length; i2++) {
+            var tr2 = toteTris[i2];
+            for (j5 = 0; j5 < 9; j5 += 3) {
+              v3.set(tr2.p[j5] - piv.x, tr2.p[j5 + 1] - piv.y, tr2.p[j5 + 2] - piv.z).applyQuaternion(qTot);
+              tr2.p[j5] = v3.x + piv.x; tr2.p[j5 + 1] = v3.y + piv.y; tr2.p[j5 + 2] = v3.z + piv.z;
+              n3.set(tr2.n[j5], tr2.n[j5 + 1], tr2.n[j5 + 2]).applyQuaternion(qTot);
+              tr2.n[j5] = n3.x; tr2.n[j5 + 1] = n3.y; tr2.n[j5 + 2] = n3.z;
+            }
+          }
+          // re-measure the tote box from the squared geometry —
+          // everything below (grip offset, held height, the lean
+          // solver, both stand points) reads this box
+          toteBox = { minX: 1e9, maxX: -1e9, minY: 1e9, maxY: -1e9, minZ: 1e9, maxZ: -1e9 };
+          for (i2 = 0; i2 < toteTris.length; i2++) {
+            var tp3 = toteTris[i2].p;
+            for (j5 = 0; j5 < 9; j5 += 3) {
+              if (tp3[j5] < toteBox.minX) toteBox.minX = tp3[j5];
+              if (tp3[j5] > toteBox.maxX) toteBox.maxX = tp3[j5];
+              if (tp3[j5 + 1] < toteBox.minY) toteBox.minY = tp3[j5 + 1];
+              if (tp3[j5 + 1] > toteBox.maxY) toteBox.maxY = tp3[j5 + 1];
+              if (tp3[j5 + 2] < toteBox.minZ) toteBox.minZ = tp3[j5 + 2];
+              if (tp3[j5 + 2] > toteBox.maxZ) toteBox.maxZ = tp3[j5 + 2];
+            }
+          }
+        })();
+
+        var toteCx = (toteBox.minX + toteBox.maxX) / 2;
+        var toteCz = (toteBox.minZ + toteBox.maxZ) / 2;
+        var toteHeldY = toteBox.minY;
+        var offX = toteCx - HUM_ORIGIN.x, offZ = toteCz - HUM_ORIGIN.z;
+        var pivots = {
+          body: { x: HUM_ORIGIN.x, y: HUM_HIP_Y, z: HUM_ORIGIN.z },
+          legL: { x: -3.50, y: 0.98, z: 3.16 },
+          legR: { x: -3.44, y: 0.98, z: 2.90 },
+          tote: { x: toteCx, y: toteHeldY, z: toteCz }
+        };
+        var parts = { body: {}, legL: {}, legR: {}, tote: {} };
+        compClass.forEach(function (cc) {
+          if (cc.cls === "furniture") return;
+          var piv = pivots[cc.cls];
+          for (var q = 0; q < cc.list.length; q++) {
+            var tr = tris[cc.list[q]];
+            var slot = parts[cc.cls][tr.mat];
+            if (!slot) slot = parts[cc.cls][tr.mat] = { P: [], N: [], U: [] };
+            for (var j3 = 0; j3 < 9; j3 += 3) {
+              slot.P.push(tr.p[j3] - piv.x, tr.p[j3 + 1] - piv.y, tr.p[j3 + 2] - piv.z);
+              slot.N.push(tr.n[j3], tr.n[j3 + 1], tr.n[j3 + 2]);
+            }
+            for (var j4 = 0; j4 < 6; j4++) slot.U.push(tr.u[j4]);
+          }
+        });
+
+        humGroup = new THREE.Group();
+        humBob = new THREE.Group();
+        humGroup.add(humBob);
+        humLegs = {};
+        function fillPart(cls, parentGroup) {
+          Object.keys(parts[cls]).forEach(function (mName) {
+            var slot = parts[cls][mName];
+            var info = mats[mName];
+            if (!info || !slot.P.length) return;
+            var geo = new THREE.BufferGeometry();
+            geo.setAttribute("position", new THREE.Float32BufferAttribute(slot.P, 3));
+            geo.setAttribute("normal", new THREE.Float32BufferAttribute(slot.N, 3));
+            geo.setAttribute("uv", new THREE.Float32BufferAttribute(slot.U, 2));
+            if (!info.normOk) geo.computeVertexNormals();
+            parentGroup.add(new THREE.Mesh(geo, info.mat));
+          });
+        }
+        // the upper body rides in its own group pivoting on the hip
+        // line, so it can bow forward to place the tote (below)
+        humBody = new THREE.Group();
+        humBody.position.set(0, HUM_HIP_Y, 0);
+        humBob.add(humBody);
+        fillPart("body", humBody);
+        [["legL", "L"], ["legR", "R"]].forEach(function (pair) {
+          var piv = pivots[pair[0]];
+          var lg = new THREE.Group();
+          lg.position.set(piv.x - HUM_ORIGIN.x, piv.y, piv.z - HUM_ORIGIN.z);
+          humBob.add(lg);
+          humLegs[pair[1]] = lg;
+          fillPart(pair[0], lg);
+        });
+        scene.add(humGroup);
+
+        toteGroup = new THREE.Group();
+        fillPart("tote", toteGroup);
+        scene.add(toteGroup);
+
+        /* The two stations. A: the staging table beside the figure
+           (top at 0.80 m) — the tote rests on it centred at
+           (-4.45, 2.18), the figure facing the table squarely from
+           its north side, so the (squared, level) tote comes down
+           flat and straight with the tabletop instead of at the
+           authored diagonal. B: the small steel-top cabinet across
+           the cell (top at 0.79 m) — the tote rests centred at
+           (-0.09, 2.43), the figure facing it from the west. Each
+           stand point is SOLVED from the station: the spot where the
+           figure, facing the station and bowed forward at the hips,
+           sets the tote exactly on the rest spot — so the box is
+           placed by the body turning down to it, hands and tote
+           moving as one piece the whole way. */
+        var ST_A = { toteX: -4.45, toteZ: 2.18, surfY: 0.80, faceYaw: humYawFor(0, -1) };
+        var ST_B = { toteX: -0.09, toteZ: 2.43, surfY: 0.79, faceYaw: humYawFor(1, 0) };
+        // the tote's grip offset from the hip line, swung down by a
+        // bow of th radians around the hip axis
+        function leanOffset(th) {
+          var q = new THREE.Quaternion().setFromAxisAngle(HUM_LEG_AXIS, th);
+          return new THREE.Vector3(offX, toteHeldY - HUM_HIP_Y, offZ).applyQuaternion(q);
+        }
+        // the bow angle at which the carried tote's base, swung down
+        // by the leaning body, rests exactly on the station surface
+        function leanFor(st) {
+          var lo = 0, hi = 0.7;
+          for (var it = 0; it < 24; it++) {
+            var mid = (lo + hi) / 2;
+            if (HUM_HIP_Y + leanOffset(mid).y > st.surfY) lo = mid; else hi = mid;
+          }
+          return (lo + hi) / 2;
+        }
+        ST_A.lean = leanFor(ST_A);
+        ST_B.lean = leanFor(ST_B);
+        function standFor(st) {
+          var v = leanOffset(st.lean);
+          var c = Math.cos(st.faceYaw), s = Math.sin(st.faceYaw);
+          return { x: st.toteX - (v.x * c + v.z * s), z: st.toteZ - (-v.x * s + v.z * c) };
+        }
+        ST_A.stand = standFor(ST_A);
+        ST_B.stand = standFor(ST_B);
+
+        // the endless work loop: at each station set the tote down,
+        // stand straight a moment, pick it up again, then walk to
+        // the other station (waypoints arc north of the pallet that
+        // stands between the two) and do the same there
+        var acts = [];
+        function visit(st) {
+          acts.push({ k: "place", st: st });
+          acts.push({ k: "wait", dur: 1.2 });
+          acts.push({ k: "pick", st: st });
+        }
+        function travel(wps, st) {
+          var targets = wps.concat([st.stand]);
+          for (var i2 = 0; i2 < targets.length; i2++) {
+            acts.push({ k: "turnTo", x: targets[i2].x, z: targets[i2].z });
+            acts.push({ k: "walk", x: targets[i2].x, z: targets[i2].z });
+          }
+          acts.push({ k: "turnYaw", yaw: st.faceYaw });
+        }
+        visit(ST_A);
+        travel([{ x: -3.0, z: 2.9 }, { x: -2.0, z: 3.02 }, { x: -1.15, z: 2.85 }], ST_B);
+        visit(ST_B);
+        travel([{ x: -1.15, z: 2.85 }, { x: -2.0, z: 3.02 }, { x: -3.0, z: 2.9 }], ST_A);
+
+        humGroup.position.set(ST_A.stand.x, 0, ST_A.stand.z);
+        humGroup.rotation.y = ST_A.faceYaw;
+        // the carried tote starts exactly where the frame loop's
+        // grip formula puts it — figure upright, tote in the hands
+        var ic = Math.cos(ST_A.faceYaw), isin = Math.sin(ST_A.faceYaw);
+        toteGroup.position.set(
+          ST_A.stand.x + offX * ic + offZ * isin,
+          toteHeldY,
+          ST_A.stand.z - offX * isin + offZ * ic
+        );
+        toteGroup.rotation.y = ST_A.faceYaw;
+
+        humAnim = {
+          acts: acts, i: 0, t: 0, fresh: true,
+          x: ST_A.stand.x, z: ST_A.stand.z, yaw: ST_A.faceYaw,
+          phase: 0, amp: 0,
+          lean: 0, holding: true,
+          fromYaw: 0, toYaw: 0, dur: 1,
+          offX: offX, offY: toteHeldY - HUM_HIP_Y, offZ: offZ
+        };
+        return furniture;
+      }
+
       /* ================= build Matt =================================
          Splits the pooled Matt triangles into connected pieces (the
          export welds nothing between parts) and classifies each
@@ -2530,6 +2946,123 @@
           fromX: AGV_HOME.x, toX: AGV_HOME.x, dur: 1
         };
       }
+
+      /* ================= the humanoid's work loop ====================
+         Runs the action list built above, forever: place the tote on
+         the station surface, stand straight, pick it up, turn, walk
+         to the other station, repeat. The legs swing from the hips
+         while walking and step in place during turns (like the
+         dog's). Placing and picking are done by the BODY turning,
+         as asked: the upper body bows forward around the hip line,
+         so the hands — part of the body, never of the tote — carry
+         the tote down with them and set it on the surface; the body
+         then straightens back up, leaving the tote behind, and bows
+         again to pick it up. The tote never drops on its own and no
+         hand ever falls with it. Runs in every mode, like the
+         dog's patrol. */
+      function updateHumanoid(dt) {
+        if (!humAnim || !humGroup || !toteGroup) return;
+        var A = humAnim;
+        var act = A.acts[A.i];
+        var walking = false, stepping = false;
+
+        function aimYaw(target) {
+          var d = Math.atan2(Math.sin(target - A.yaw), Math.cos(target - A.yaw));
+          A.fromYaw = A.yaw;
+          A.toYaw = A.yaw + d;
+          A.dur = Math.max(0.3, Math.min(1.5, Math.abs(d) / (Math.PI / 1.1)));
+        }
+        if (A.fresh) {
+          A.fresh = false;
+          A.t = 0;
+          if (act.k === "place") { A.dur = 1.9; A.holding = true; }
+          else if (act.k === "pick") { A.dur = 1.9; A.holding = false; }
+          else if (act.k === "wait") { A.dur = act.dur; }
+          else if (act.k === "turnTo") {
+            var tdx = act.x - A.x, tdz = act.z - A.z;
+            if (tdx * tdx + tdz * tdz < 0.0004) { A.fromYaw = A.toYaw = A.yaw; A.dur = 0.05; }
+            else aimYaw(humYawFor(tdx, tdz));
+          }
+          else if (act.k === "turnYaw") { aimYaw(act.yaw); }
+          else { A.dur = 1; }
+        }
+        A.t += dt;
+        var done = false;
+        if (act.k === "place" || act.k === "pick") {
+          // the bow: lean down over the first stretch, dwell a
+          // moment at the bottom — the grip changes there, released
+          // on a place, taken on a pick — then straighten back up
+          var lt = Math.min(1, A.t / A.dur);
+          var D1 = 0.45, D2 = 0.58;
+          if (lt >= D1) A.holding = act.k === "pick";
+          if (lt < D1) {
+            var u1 = lt / D1;
+            A.lean = act.st.lean * (u1 * u1 * (3 - 2 * u1));
+          } else if (lt < D2) {
+            A.lean = act.st.lean;
+          } else {
+            var u2 = (lt - D2) / (1 - D2);
+            A.lean = act.st.lean * (1 - (u2 * u2 * (3 - 2 * u2)));
+          }
+          done = lt >= 1;
+        } else if (act.k === "wait") {
+          done = A.t >= A.dur;
+        } else if (act.k === "turnTo" || act.k === "turnYaw") {
+          var p2 = Math.min(1, A.t / A.dur);
+          var e2 = p2 * p2 * (3 - 2 * p2);
+          A.yaw = A.fromYaw + (A.toYaw - A.fromYaw) * e2;
+          stepping = true;
+          A.phase += dt * (Math.PI * 2 / 0.5);
+          done = p2 >= 1;
+        } else if (act.k === "walk") {
+          walking = true;
+          var dx = act.x - A.x, dz = act.z - A.z;
+          var dist = Math.sqrt(dx * dx + dz * dz);
+          var stepLen = Math.min(dist, 0.55 * dt);
+          if (dist > 1e-6) { A.x += dx / dist * stepLen; A.z += dz / dist * stepLen; }
+          A.phase += stepLen * (Math.PI * 2 / 0.55);
+          done = dist - stepLen <= 0.002;
+        }
+        if (done) { A.i = (A.i + 1) % A.acts.length; A.fresh = true; }
+
+        // gait amplitude eases in/out with walking and stepping
+        // turns; the body itself only ever bobs a centimetre — it
+        // never leans
+        var target = (walking || stepping) ? 1 : 0;
+        var dAmp = target - A.amp;
+        var maxD = dt * 3;
+        A.amp += Math.max(-maxD, Math.min(maxD, dAmp));
+
+        humGroup.position.set(A.x, 0, A.z);
+        humGroup.rotation.y = A.yaw;
+        var ph = A.phase;
+        humBob.position.y = A.amp * 0.012 * Math.abs(Math.sin(ph));
+        if (humLegs) {
+          var swing = A.amp * 0.32;
+          humLegs.L.quaternion.setFromAxisAngle(HUM_LEG_AXIS, swing * Math.sin(ph));
+          humLegs.R.quaternion.setFromAxisAngle(HUM_LEG_AXIS, swing * Math.sin(ph + Math.PI));
+        }
+        // the upper body bows around the hip line by the animated
+        // lean; the legs and feet never move
+        if (humBody) humBody.quaternion.setFromAxisAngle(HUM_LEG_AXIS, A.lean);
+        // while gripped, the tote rides in the hands: its offset
+        // from the hip line, swung by the same lean and rotated by
+        // the figure's heading — hands and tote move as one piece,
+        // and at full bow the tote rests exactly on the station the
+        // figure stands at. Released, the tote simply stays put.
+        if (A.holding) {
+          var lq = new THREE.Quaternion().setFromAxisAngle(HUM_LEG_AXIS, A.lean);
+          var lv = new THREE.Vector3(A.offX, A.offY, A.offZ).applyQuaternion(lq);
+          var c = Math.cos(A.yaw), s = Math.sin(A.yaw);
+          toteGroup.position.set(
+            A.x + lv.x * c + lv.z * s,
+            HUM_HIP_Y + lv.y,
+            A.z - lv.x * s + lv.z * c
+          );
+          toteGroup.rotation.y = A.yaw;
+        }
+      }
+
 
       /* ================= Matt presents ==============================
          A slow, natural presenting loop, all small angles so he
@@ -4218,6 +4751,7 @@
                 shellGroup = new THREE.Group();
                 var matsByName = {};
                 var dogTris = [];
+                var humPool = [];
                 var mattPool = [];
                 var armTrisA = [];
                 var armTrisB = [];
@@ -4278,6 +4812,16 @@
                       dogTris.push({ mat: name, p: dp, n: dn, u: du });
                       continue;
                     }
+                    // the static scene the same way: pooled here and
+                    // sorted out in buildHumanoid below
+                    if (triInHumRegion(g.pos, t)) {
+                      var hp = [], hn = [], hu = [];
+                      for (var a9 = 0; a9 < 9; a9++) { hp.push(g.pos[t * 9 + a9]); hn.push(g.nor[t * 9 + a9]); }
+                      for (var a6 = 0; a6 < 6; a6++) hu.push(g.uv[t * 6 + a6]);
+                      humPool.push({ mat: name, p: hp, n: hn, u: hu });
+                      continue;
+                    }
+                    // Matt leaves the static scene the same way (his
                     // Matt leaves the static scene the same way (his
                     // own matt_* materials, inside his box) and is
                     // rebuilt presenting in buildMatt below
@@ -4439,6 +4983,11 @@
                     // collider, or an invisible wall would stay behind
                     // at its home spot
                     if (triInDogBox(pos, i / 9)) continue;
+                    // tote move (their colliders would linger at the
+                    // authored spot); the one furniture piece pooled
+                    // with them gets its collider back below
+                    if (triInHumRegion(pos, i / 9)) continue;
+                    // the FANUC arms swing and the AGV drives off —
                     // the FANUC arms swing and the AGV drives off —
                     // no lingering colliders for them either. (Matt
                     // keeps his: he presents in place, moving only
@@ -4477,6 +5026,8 @@
                 scene.add(shellGroup);
                 buildDog(dogTris, matsByName);
                 dogTris = null;
+                var humStatic = buildHumanoid(humPool, matsByName);
+                humPool = null;
                 buildMatt(mattPool, matsByName);
                 mattPool = null;
                 buildArm(armTrisA, matsByName, ARM_DEFS[0]);
@@ -4490,6 +5041,38 @@
                 ovalPool = null;
                 buildHooks(hookPool, matsByName);
                 hookPool = null;
+                // the furniture pieces pooled with the humanoid (the
+                // staging table's leg) go back into the static scene,
+                // meshes and colliders alike
+                var humStaticByMat = {};
+                humStatic.forEach(function (tr) {
+                  var slot = humStaticByMat[tr.mat];
+                  if (!slot) slot = humStaticByMat[tr.mat] = { P: [], N: [], U: [] };
+                  for (var a9 = 0; a9 < 9; a9++) { slot.P.push(tr.p[a9]); slot.N.push(tr.n[a9]); }
+                  for (var a6 = 0; a6 < 6; a6++) slot.U.push(tr.u[a6]);
+                  var hy0 = tr.p[1], hy1 = tr.p[4], hy2 = tr.p[7];
+                  var hTop = Math.max(hy0, hy1, hy2), hBot = Math.min(hy0, hy1, hy2);
+                  if (hTop >= 0.35 && hBot <= 1.55) {
+                    addCollider({
+                      minX: Math.min(tr.p[0], tr.p[3], tr.p[6]),
+                      maxX: Math.max(tr.p[0], tr.p[3], tr.p[6]),
+                      minZ: Math.min(tr.p[2], tr.p[5], tr.p[8]),
+                      maxZ: Math.max(tr.p[2], tr.p[5], tr.p[8])
+                    });
+                  }
+                });
+                humStatic = null;
+                Object.keys(humStaticByMat).forEach(function (mName) {
+                  var info = matsByName[mName];
+                  if (!info) return;
+                  var slot = humStaticByMat[mName];
+                  var geo = new THREE.BufferGeometry();
+                  geo.setAttribute("position", new THREE.Float32BufferAttribute(slot.P, 3));
+                  geo.setAttribute("normal", new THREE.Float32BufferAttribute(slot.N, 3));
+                  geo.setAttribute("uv", new THREE.Float32BufferAttribute(slot.U, 2));
+                  if (!info.normOk) geo.computeVertexNormals();
+                  worldGroup.add(new THREE.Mesh(geo, info.mat));
+                });
                 orbit = new THREE.OrbitControls(camera, renderer.domElement);
                 orbit.enableDamping = true;
                 orbit.dampingFactor = 0.08;
@@ -4523,16 +5106,28 @@
 
       function tick() {
         try {
-          var dt = Math.min(clock.getDelta(), 0.05);
+          // the frame delta is capped at half a second, not a
+          // twentieth: this scene is heavy, and on anything that
+          // renders it below 20 fps (a phone webview, a software-GL
+          // capture) a 0.05 s cap silently throttles every animation
+          // to a fraction of real time — the belt-cell humanoid's
+          // work loop all but froze exactly that way, advancing
+          // 0.05 s of motion per rendered frame no matter how much
+          // real time the frame took. At 20 fps and above the cap
+          // never engages, so nothing changes there; below it, the
+          // animations keep real-time speed in coarser steps.
+          var dt = Math.min(clock.getDelta(), 0.5);
 
-          // the dog patrols, Matt presents, the FANUC arms work,
-          // the AGV drives its lane and the overhead conveyor's
-          // hooks ride their loop in every mode — start view, Walk,
-          // Overview and VR alike. (The humanoid figure north of
-          // the dog was removed from the model in the Dec_07
-          // export; the animated figure that remains in the cell
-          // is static scenery there now, exactly as authored.)
+          // the dog patrols, the humanoid works its tote loop, Matt
+          // presents, the FANUC arms work, the AGV drives its lane
+          // and the overhead conveyor's hooks ride their loop in
+          // every mode — start view, Walk, Overview and VR alike.
+          // (Only the static figure at the back of the lab, near
+          // the robot arms, was removed from the model in the
+          // Dec_07 export; the belt-cell humanoid by the Training
+          // Center is still in the model and still animated.)
           updateDog(dt);
+          updateHumanoid(dt);
           updateMatt(dt);
           updatePeople(dt);
           updateArms(dt);

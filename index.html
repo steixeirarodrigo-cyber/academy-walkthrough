@@ -1419,17 +1419,76 @@
         if (!collides(player.x, nz)) player.z = nz;
       }
 
-      /* ================= people ====================================
-         The people in the scene are the figures placed in the model
-         itself (Rodrigo's Dec 5 export): Matt in the Lobby and
-         presenting in the Training Center, a seated figure at the
-         training desks, people standing by the belt conveyor, in
-         Collaboration and out in the factory. They are ordinary
-         static geometry of the export — the page builds no figures
-         of its own (its six page-built test figures were removed
-         when his model took over the people), so nobody is
-         duplicated, and none of them moves: this stays a no-op so
-         the frame loop's call site needs no animation behind it. */
+      /* ================= people — removed ==========================
+         Rodrigo (Dec 9): no people in the simulation. Every figure
+         the model places — Matt in the Lobby and presenting in the
+         Training Center, the mannequin figures (the blue-shirt man
+         at the training desks, the teal woman standing by the belt
+         conveyor and seated in Collaboration) and the plain figures
+         standing and seated around the lab — is filtered out while
+         the scene is built, meshes and colliders alike, and the
+         animated figures (the presenting Matt, the belt-cell
+         humanoid) are never put into the scene. He will take the
+         figures out of the model itself later; until then this
+         filter is what keeps them off the page. The machines are
+         untouched: the robot dog, the FANUC arms, the AGV, the
+         conveyors and their parts all stay and keep working.
+         Identification is by material, measured against the
+         export: the matt_* / manblue_* / womanteal_* materials and
+         the exact names in PEOPLE_MATS belong to figures and
+         nothing else (heads, hair, legs, shoes, the teal shirts,
+         the hi-vis vest). Two torso materials — wishful and
+         hyper — are ALSO the colours of the wall signs, so their
+         triangles are dropped only at the figure spots in
+         PEOPLE_TORSO_SPOTS, never at the signs. */
+      var PEOPLE_MATS = {
+        // the Lobby Matt (the presenting Matt's unprefixed twin)
+        "skin_Standard_DEA885": true, "navy_Standard_1A2952": true,
+        "stripe_Standard_738CB2": true, "zip_Standard_4C4F57": true,
+        "joint_Standard_967359": true, "joint_navy_Standard_121C38": true,
+        "joint_pants_Standard_171A21": true, "pants_Standard_21242E": true,
+        "shoe_Standard_141417": true, "eye_Standard_291A12": true,
+        "mouth_Standard_4C241C": true, "lens_Standard_EDF7FF26": true,
+        "frame_Standard_0A0A0D": true, "beard_Standard_80828C": true,
+        "beard_lt_Standard_BDBFC7": true,
+        // the plain figures: heads, hair, legs, grey shirts
+        "skin1_Standard_DEA885": true, "skin2_Standard_B88561": true,
+        "skin3_Standard_8C6142": true, "skin4_Standard_F2C29E": true,
+        "hair_Standard_33261A": true, "pants_Standard_262938": true,
+        "grey_s_Standard_8C9199": true,
+        // the teal women's shirts and one figure's hi-vis vest
+        "Standard_322DCB": true,
+        "Standard_F7FF33_-2.9974714.5217182.1411332.141133359.0358": true
+      };
+      function isPersonMat(name) {
+        return name.indexOf("matt_") === 0 ||
+               name.indexOf("manblue_") === 0 ||
+               name.indexOf("womanteal_") === 0 ||
+               !!PEOPLE_MATS[name];
+      }
+      // centres of the plain figures whose torsos wear the two
+      // materials the wall signs share (wishful / hyper)
+      var PEOPLE_TORSO_SPOTS = [
+        [-0.82, -9.40], [-3.19, -9.40], [-12.80, 2.36], [-10.57, 1.89],
+        [-23.31, -7.94], [-49.82, -1.65], [-35.55, -0.10], [5.80, -12.70]
+      ];
+      // is triangle t of the position array P part of a person?
+      function isPersonTri(name, P, t) {
+        if (isPersonMat(name)) return true;
+        if (name !== "wishful_Standard_D9E8FA" && name !== "hyper_Standard_0D59D9") return false;
+        var o = t * 9;
+        var cx = (P[o] + P[o + 3] + P[o + 6]) / 3;
+        var cy = (P[o + 1] + P[o + 4] + P[o + 7]) / 3;
+        var cz = (P[o + 2] + P[o + 5] + P[o + 8]) / 3;
+        if (cy < 0.4 || cy > 1.6) return false;
+        for (var i = 0; i < PEOPLE_TORSO_SPOTS.length; i++) {
+          var dx = cx - PEOPLE_TORSO_SPOTS[i][0], dz = cz - PEOPLE_TORSO_SPOTS[i][1];
+          if (dx * dx + dz * dz <= 0.36) return true;
+        }
+        return false;
+      }
+      // nobody left to animate: kept as a no-op so the frame
+      // loop's call site needs no animation behind it
       function updatePeople(dt) {}
 
       /* ================= modes ======================================= */
@@ -4851,7 +4910,6 @@
                 var matsByName = {};
                 var dogTris = [];
                 var humPool = [];
-                var mattPool = [];
                 var armTrisA = [];
                 var armTrisB = [];
                 var agvTris = [];
@@ -4902,6 +4960,12 @@
                   var inP = [], inN = [], inU = [], shP = [], shN = [], shU = [];
                   var triCount = g.pos.length / 9;
                   for (var t = 0; t < triCount; t++) {
+                    // the people leave the scene entirely (see the
+                    // people section above): their triangles are
+                    // dropped here, before any other divert, so no
+                    // figure is ever built — the presenting Matt's
+                    // matt_* triangles included
+                    if (isPersonTri(name, g.pos, t)) continue;
                     // the dog leaves the static scene: its triangles are
                     // collected and rebuilt as an animated group below
                     if (triInDogBox(g.pos, t)) {
@@ -4918,17 +4982,6 @@
                       for (var a9 = 0; a9 < 9; a9++) { hp.push(g.pos[t * 9 + a9]); hn.push(g.nor[t * 9 + a9]); }
                       for (var a6 = 0; a6 < 6; a6++) hu.push(g.uv[t * 6 + a6]);
                       humPool.push({ mat: name, p: hp, n: hn, u: hu });
-                      continue;
-                    }
-                    // Matt leaves the static scene the same way (his
-                    // Matt leaves the static scene the same way (his
-                    // own matt_* materials, inside his box) and is
-                    // rebuilt presenting in buildMatt below
-                    if (name.indexOf("matt_") === 0 && triInMattBox(g.pos, t)) {
-                      var mp = [], mn2 = [], mu = [];
-                      for (var a9 = 0; a9 < 9; a9++) { mp.push(g.pos[t * 9 + a9]); mn2.push(g.nor[t * 9 + a9]); }
-                      for (var a6 = 0; a6 < 6; a6++) mu.push(g.uv[t * 6 + a6]);
-                      mattPool.push({ mat: name, p: mp, n: mn2, u: mu });
                       continue;
                     }
                     // the two FANUC arms leave the static scene the
@@ -5078,6 +5131,10 @@
                   // colliders: triangles crossing body height, inside the walk area
                   var pos = g.pos;
                   for (var i = 0; i + 8 < pos.length; i += 9) {
+                    // the people are gone (see the people section
+                    // above) — no colliders for them either, so the
+                    // floor they stood on is open to walk through
+                    if (isPersonTri(name, pos, i / 9)) continue;
                     // the dog walks its patrol — it gets no static
                     // collider, or an invisible wall would stay behind
                     // at its home spot
@@ -5087,10 +5144,7 @@
                     // with them gets its collider back below
                     if (triInHumRegion(pos, i / 9)) continue;
                     // the FANUC arms swing and the AGV drives off —
-                    // the FANUC arms swing and the AGV drives off —
-                    // no lingering colliders for them either. (Matt
-                    // keeps his: he presents in place, moving only
-                    // his arm and head a few degrees.)
+                    // no lingering colliders for them either
                     if (isArmMat(name) && (triInArmBox(pos, i / 9, 0) || triInArmBox(pos, i / 9, 1))) continue;
                     if (name === ARM_PART_MATS[0] && triInBox(pos, i / 9, ARM_PART_BOXES[0])) continue;
                     if (name === ARM_PART_MATS[1] && triInBox(pos, i / 9, ARM_PART_BOXES[1])) continue;
@@ -5127,8 +5181,16 @@
                 dogTris = null;
                 var humStatic = buildHumanoid(humPool, matsByName);
                 humPool = null;
-                buildMatt(mattPool, matsByName);
-                mattPool = null;
+                // people removed (see the people section above):
+                // buildHumanoid still sorts the pooled region and
+                // hands the furniture back (in humStatic, restored
+                // below), but the figure it built and the tote it
+                // carries are taken straight back out of the scene
+                // and its work loop is disarmed — the cell stands
+                // empty, its table, cabinet and pallet untouched
+                if (humGroup) { scene.remove(humGroup); humGroup = null; }
+                if (toteGroup) { scene.remove(toteGroup); toteGroup = null; }
+                humAnim = null; humBody = null; humLegs = null; humBob = null;
                 buildArm(armTrisA, matsByName, ARM_DEFS[0]);
                 buildArm(armTrisB, matsByName, ARM_DEFS[1]);
                 armTrisA = armTrisB = null;

@@ -5181,16 +5181,10 @@
                 dogTris = null;
                 var humStatic = buildHumanoid(humPool, matsByName);
                 humPool = null;
-                // people removed (see the people section above):
-                // buildHumanoid still sorts the pooled region and
-                // hands the furniture back (in humStatic, restored
-                // below), but the figure it built and the tote it
-                // carries are taken straight back out of the scene
-                // and its work loop is disarmed — the cell stands
-                // empty, its table, cabinet and pallet untouched
-                if (humGroup) { scene.remove(humGroup); humGroup = null; }
-                if (toteGroup) { scene.remove(toteGroup); toteGroup = null; }
-                humAnim = null; humBody = null; humLegs = null; humBob = null;
+                // the humanoid STAYS (Rodrigo, Dec 9): it is a robot,
+                // not a person — buildHumanoid has put it and its tote
+                // in the scene and armed its work loop; the people
+                // filter above never touched it
                 buildArm(armTrisA, matsByName, ARM_DEFS[0]);
                 buildArm(armTrisB, matsByName, ARM_DEFS[1]);
                 armTrisA = armTrisB = null;

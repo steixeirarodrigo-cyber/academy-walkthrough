@@ -1361,14 +1361,19 @@
       }
       var AGV_HOME = { x: -54.50, z: 0.08 };
       var agvGroup = null, agvAnim = null;
-      /* The blue forklift inside the Storage (Rodrigo, Dec 10,
-         2026: "O segundo movimento quem faz é o Forklift Azul de
-         dentro do Estoque. Nao o AGV") — a boxy eq_* vehicle with
-         a blue roof at X -62.55..-60.19, Z 1.18..2.94, H 0..2.38,
-         cab at its east end. It leaves the static scene the same
-         way and is rebuilt in buildForklift; from v22 it does the
-         second movement and the AGV is parked again. */
-      var FORK_BOX = { minX: -62.65, maxX: -60.10, minY: -0.02, maxY: 2.45, minZ: 1.10, maxZ: 3.00 };
+      /* The blue forklift (Rodrigo, Dec 10, 2026: "O segundo
+         movimento quem faz é o Forklift Azul de dentro do
+         Estoque. Nao o AGV"). The real one stands INSIDE the rack
+         lane, between the two rack units: purple body
+         (Phong_5046FF, X -57.84..-56.84, Z -7.54..-6.09,
+         H 0.05..0.86) + dark-red mast and forks (Phong_462538,
+         H up to 2.93, forks reaching Z -5.42), facing the shelf
+         (+Z, toward the aisle). FORK_HOME is its authored centre.
+         (v22 first animated the boxy vehicle in the Storage room
+         — Rodrigo laughed: that one is the "estufa"; and the old
+         shelf route drove the pallet through the rack unit —
+         "o pallet esta indo pela parede".) */
+      var FORK_BOX = { minX: -58.00, maxX: -56.70, minY: -0.02, maxY: 3.00, minZ: -7.70, maxZ: -5.30 };
       function triInForkBox(P, t) {
         var o = t * 9;
         for (var k = 0; k < 9; k += 3) {
@@ -1379,7 +1384,7 @@
         }
         return true;
       }
-      var FORK_HOME = { x: -61.30, z: 2.06 };
+      var FORK_HOME = { x: -57.34, z: -6.82 };
       var forkGroup = null;
 
       /* ================= the belt conveyor station ===================
@@ -3552,9 +3557,9 @@
 
       /* ================= the rack forklift works =================
          The second movement (Rodrigo, Dec 10, 2026): a leg machine
-         like the shuttle's, driving the blue Storage forklift
-         (buildForklift's group; v20/v21 drove the AGV — Rodrigo
-         corrected that on Dec 10). It carries a
+         like the shuttle's, driving the blue rack-lane forklift
+         (buildForklift's group; v20/v21 drove the AGV and v22
+         the Storage "estufa" — Rodrigo corrected both). It carries a
          PALLET subgroup (scene-attached while carried), centred on
          the vehicle, the pallet's bottom at A.carryY. Legs: move /
          rotate (the pallet follows), lift (pallet height only),
@@ -3565,10 +3570,14 @@
          pallet on the buffer spot, store the full pallet on the
          shelf, then set the staged (now empty) pallet onto the
          waiting cart and go home. */
+      var FORK_OFF = 0.55;
       function forkFollow() {
         var A = forkAnim;
         if (!A || !A.carry) return;
-        A.carry.group.position.set(A.x, A.carryY - 0.46, A.z);
+        // the pallet rides on the forks, FORK_OFF ahead of the
+        // vehicle's centre in its facing direction (the authored
+        // facing is +Z, so forward = (sin yaw, cos yaw))
+        A.carry.group.position.set(A.x + Math.sin(A.yaw) * FORK_OFF, A.carryY - 0.46, A.z + Math.cos(A.yaw) * FORK_OFF);
         A.carry.group.rotation.y = A.yaw + A.carryRotOff;
       }
       function forkClearPallet(P) {
@@ -3607,8 +3616,8 @@
         }
         var legs = [];
         var cx = A.x, cz = A.z, cyaw = A.yaw;
-        function mv(tx, tz) {
-          legs.push({ kind: "move", dur: dur(cx, cz, tx, tz), fx: cx, fz: cz, tx: tx, tz: tz });
+        function mv(tx, tz, onStart, onEnd) {
+          legs.push({ kind: "move", dur: dur(cx, cz, tx, tz), fx: cx, fz: cz, tx: tx, tz: tz, onStart: onStart || null, onEnd: onEnd || null });
           cx = tx; cz = tz;
         }
         function rot(ty) {
@@ -3622,76 +3631,85 @@
           legs.push({ kind: "slide", dur: Math.max(1.8, dur(cx, cz, tx, tz)), fx: cx, fz: cz, tx: tx, tz: tz, fy: fy, ty: ty, load: loadP, follow: !!follow, onStart: onStart, onEnd: onEnd });
           cx = tx; cz = tz;
         }
-        // phase 0: out of the Storage — east inside the room,
-        // north through the wide opening in its north wall, east
-        // along the yard, north to the working row by the racks
-        mv(-59.50, FORK_HOME.z);
-        rot(W);
-        mv(-59.50, -2.40);
-        rot(0);
-        mv(-54.60, -2.40);
-        rot(W);
-        mv(-54.60, FORK_ROW_Z);
-        rot(0);
-        // phase 1: fetch the shelf pallet and stage it on the buffer spot
-        rot(Math.PI);
-        mv(SHELF_HOME.x, FORK_ROW_Z);
-        rot(W);
-        slide(SHELF_HOME.x, SHELF_HOME.z, 0.80, 0.87, SP, false, function () {
+        // The forklift works from the lane between the two rack
+        // units and carries pallets on its forks (FORK_OFF ahead
+        // of its centre). Travel carry height 0.87 clears the
+        // shelf board (0.78) and the carts. Facing: yaw 0 = +Z
+        // (toward the aisle, as authored), W = +X, PI = -Z.
+        var TRAVEL_Y = 0.87;
+        // phase 1: fetch the shelf pallet and stage it east of the racks
+        mv(SHELF_HOME.x, -5.90, null, function () {
           forkClearPallet(SP);
           scene.attach(SP.group);
           A.carry = SP; A.carryY = 0.80; A.carryRotOff = SP.group.rotation.y - A.yaw;
           shelfPallet = null;
-        }, null);
-        mv(SHELF_HOME.x, FORK_ROW_Z);
-        liftTo(0.87, 0.53);
-        rot(0);
-        mv(STAGE_SPOT.x, FORK_ROW_Z);
-        rot(W);
-        mv(STAGE_SPOT.x, STAGE_SPOT.z);
-        slide(STAGE_SPOT.x, FORK_ROW_Z, 0.53, 0.00, SP, false, null, function () {
-          stagedPallet = SP; A.carry = null;
         });
-        // phase 2: fetch the full pallet at the back and store it on the shelf
+        liftTo(0.80, TRAVEL_Y);
+        mv(SHELF_HOME.x, FORK_HOME.z);
+        rot(W);
+        mv(-54.60, FORK_HOME.z);
         rot(0);
-        mv(PARK.x - 0.55, FORK_ROW_Z);
-        slide(PARK.x, PARK.z, 0.46, 0.53, FP, false, function () {
+        mv(-54.60, STAGE_SPOT.z);
+        rot(W);
+        mv(STAGE_SPOT.x - 0.55, STAGE_SPOT.z);
+        liftTo(TRAVEL_Y, 0.00);
+        mv(-54.60, STAGE_SPOT.z, function () {
+          stagedPallet = SP; A.carry = null;
+        }, null);
+        // phase 2: fetch the full pallet at the back and store it on the shelf
+        rot(Math.PI);
+        mv(-54.60, FORK_ROW_Z);
+        rot(W);
+        mv(PARK.x - 1.10, FORK_ROW_Z);
+        mv(PARK.x - 0.55, FORK_ROW_Z, null, function () {
           scene.attach(FP.group);
           A.carry = FP; A.carryY = 0.46; A.carryRotOff = FP.group.rotation.y - A.yaw;
           S.pallet = null;
-        }, null);
-        mv(SHELF_HOME.x, FORK_ROW_Z);
-        rot(W);
-        slide(SHELF_HOME.x, SHELF_HOME.z, 0.53, 0.87, FP, true, null, null);
-        slide(SHELF_HOME.x, FORK_ROW_Z, 0.87, 0.80, FP, false, null, function () {
-          shelfPallet = FP; A.carry = null;
         });
-        // phase 3: bring the staged (now empty) pallet onto the waiting cart
+        liftTo(0.46, TRAVEL_Y);
+        mv(PARK.x - 1.10, FORK_ROW_Z);
+        rot(-W);
+        mv(-54.60, FORK_ROW_Z);
         rot(0);
-        mv(STAGE_SPOT.x, FORK_ROW_Z);
+        mv(-54.60, FORK_HOME.z);
+        rot(-W);
+        mv(SHELF_HOME.x, FORK_HOME.z);
+        rot(0);
+        mv(SHELF_HOME.x, -5.90);
+        liftTo(TRAVEL_Y, 0.80);
+        mv(SHELF_HOME.x, FORK_HOME.z, function () {
+          shelfPallet = FP; A.carry = null;
+        }, null);
+        // phase 3: bring the staged (now empty) pallet onto the waiting cart
         rot(W);
-        slide(STAGE_SPOT.x, STAGE_SPOT.z, 0.00, 0.53, SP, false, function () {
+        mv(-54.60, FORK_HOME.z);
+        rot(0);
+        mv(-54.60, STAGE_SPOT.z);
+        rot(W);
+        mv(STAGE_SPOT.x - 0.55, STAGE_SPOT.z, null, function () {
           A.carry = SP; A.carryY = 0.00; A.carryRotOff = SP.group.rotation.y - A.yaw;
           stagedPallet = null;
-        }, null);
-        mv(STAGE_SPOT.x, FORK_ROW_Z);
-        rot(0);
-        mv(PARK.x, PARK.z);
-        slide(PARK.x - 0.55, FORK_ROW_Z, 0.53, 0.46, SP, false, null, function () {
+        });
+        liftTo(0.00, TRAVEL_Y);
+        mv(-54.60, STAGE_SPOT.z);
+        rot(Math.PI);
+        mv(-54.60, FORK_ROW_Z);
+        rot(W);
+        mv(PARK.x - 0.55, FORK_ROW_Z);
+        liftTo(TRAVEL_Y, 0.46);
+        mv(PARK.x - 1.10, FORK_ROW_Z, function () {
           S.group.attach(SP.group);
           SP.group.position.set(0, 0, 0);
           SP.group.rotation.set(0, 0, 0);
           S.pallet = SP; SP.full = false; A.carry = null;
-        });
-        // phase 4: back into the Storage, the way it came out
+        }, null);
+        // phase 4: back into the rack lane, facing the shelf again
+        rot(Math.PI);
+        rot(Math.PI * 1.5);
         mv(-54.60, FORK_ROW_Z);
+        rot(0);
+        mv(-54.60, FORK_HOME.z);
         rot(-W);
-        mv(-54.60, -2.40);
-        rot(-Math.PI);
-        mv(-59.50, -2.40);
-        rot(-W);
-        mv(-59.50, FORK_HOME.z);
-        rot(-Math.PI);
         mv(FORK_HOME.x, FORK_HOME.z);
         rot(0);
         A.mode = "run";
@@ -3748,6 +3766,7 @@
         }
         if (k >= 1) {
           if (L.onEnd) L.onEnd();
+          if (L.kind === "rotate") A.yaw = Math.atan2(Math.sin(A.yaw), Math.cos(A.yaw));
           A.leg = null;
         }
       }
@@ -5769,11 +5788,11 @@
                       agvTris.push({ mat: name, p: vp, n: vn, u: vu });
                       continue;
                     }
-                    // the blue forklift inside the Storage leaves the
-                    // static scene the same way (eq_*/blue_*
+                    // the blue forklift in the rack lane leaves the
+                    // static scene the same way (its mast/body
                     // materials, inside its box) and is rebuilt
                     // driving in buildForklift below
-                    if ((name.indexOf("eq_") === 0 || name.indexOf("blue_") === 0) && triInForkBox(g.pos, t)) {
+                    if ((name.indexOf("Phong_462538") === 0 || name.indexOf("Phong_5046FF") === 0) && triInForkBox(g.pos, t)) {
                       var fp2 = [], fn2 = [], fu2 = [];
                       for (var a9 = 0; a9 < 9; a9++) { fp2.push(g.pos[t * 9 + a9]); fn2.push(g.nor[t * 9 + a9]); }
                       for (var a6 = 0; a6 < 6; a6++) fu2.push(g.uv[t * 6 + a6]);
@@ -5977,7 +5996,7 @@
                     if (name === ARM_PART_MATS[0] && triInBox(pos, i / 9, ARM_PART_BOXES[0])) continue;
                     if (name === ARM_PART_MATS[1] && triInBox(pos, i / 9, ARM_PART_BOXES[1])) continue;
                     if (name.indexOf("veh_") === 0 && triInAgvBox(pos, i / 9)) continue;
-                    if ((name.indexOf("eq_") === 0 || name.indexOf("blue_") === 0) && triInForkBox(pos, i / 9)) continue;
+                    if ((name.indexOf("Phong_462538") === 0 || name.indexOf("Phong_5046FF") === 0) && triInForkBox(pos, i / 9)) continue;
                     // the conveyor hooks ride their loop — no
                     // lingering colliders at their authored spots
                     if (name.indexOf("Carbon") === 0 && triInBox(pos, i / 9, HOOK_BAND)) continue;

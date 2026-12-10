@@ -3215,23 +3215,22 @@
           agvGroup.add(new THREE.Mesh(geo, info.mat));
         });
         scene.add(agvGroup);
-        agvAnim = {
-          x: AGV_HOME.x, step: 0, t: 0, fresh: true,
-          fromX: AGV_HOME.x, toX: AGV_HOME.x, dur: 1
-        };
+        // Rodrigo (Dec 9, 2026): "You can stop the movement of
+        // the other AGV" — this AGV stays parked at its authored
+        // spot; its animation is never started (agvAnim stays
+        // null, so updateAgv leaves the group at home).
       }
 
       /* ================= build the pallet shuttle =================
          The shuttle AGV rebuilt as one rigid group on its authored
-         centre; the two exchange pallets as load groups on their
-         own authored centres (the cell one standing on its own
-         support legs, the back one on the floor), each with its
-         authored panels as a subgroup. A load's heights:
-         standY/floorY are its group Y when resting at the cell /
-         on the floor at the back, carryY when riding on the AGV.
-         The cell load's support travels with it, so it rests at
-         Y 0 everywhere; the back load has no support — at the cell
-         it rests on the AGV itself (standY +0.45). */
+         centre, and TWO IDENTICAL SETS — cart (the legged support)
+         + pallet + boxes — one at the cell, one a replica waiting
+         at the back with empty boxes (Rodrigo, Dec 9, 2026: "create
+         a replica of the cart, pallet and empty boxes by the back;
+         the AGV will replace the full set by the set with no
+         parts"). Each set stands on its own legs at Y 0 and rides
+         on the AGV at +0.07; the AGV swaps the full set for the
+         empty one, and the two sets trade places every cycle. */
       var SHUTTLE_HOME = { x: -45.54, z: -3.60 };
       var LOAD_HOME = { x: -45.55, z: -3.655 };
       var BACK_HOME = { x: -48.43, z: -3.655 };
@@ -3282,22 +3281,25 @@
           loadGroup.add(loadPanelsGroup);
           scene.add(loadGroup);
         }
-        if (backBaseTrisIn.length || backPanelTrisIn.length) {
+        // the waiting set at the back: a replica of the cell set,
+        // built from the same triangles (same cart, pallet and
+        // boxes), standing on its own legs at the back station with
+        // its boxes empty (its panels subgroup is never shown). The
+        // authored back pallet — different bins, no cart — is not
+        // built at all; its triangles were diverted out of the
+        // static scene and end here.
+        if (baseTris.length || panelTris.length) {
           loadGroup2 = new THREE.Group();
           loadGroup2.position.set(BACK_HOME.x, 0, BACK_HOME.z);
-          loadGroup2.add(fillGroup(backBaseTrisIn, BACK_HOME.x, BACK_HOME.z));
-          loadPanelsGroup2 = fillGroup(backPanelTrisIn, BACK_HOME.x, BACK_HOME.z);
-          // Rodrigo (Dec 9, 2026): the back pallet waits with EMPTY
-          // boxes, ready for the exchange — its authored panels are
-          // never shown, so the arm can fill its boxes as soon as
-          // the pallet reaches the cell
+          loadGroup2.add(fillGroup(baseTris, LOAD_HOME.x, LOAD_HOME.z));
+          loadPanelsGroup2 = fillGroup(panelTris, LOAD_HOME.x, LOAD_HOME.z);
           loadPanelsGroup2.visible = false;
           loadGroup2.add(loadPanelsGroup2);
           scene.add(loadGroup2);
         }
         shuttleLoads = [
           { group: loadGroup, panels: loadPanelsGroup, y: 0, standY: 0, floorY: 0, carryY: 0.07, spot: "cell", riding: [] },
-          { group: loadGroup2, panels: loadPanelsGroup2, y: 0, standY: 0.45, floorY: 0, carryY: 0.50, spot: "backA", riding: [] }
+          { group: loadGroup2, panels: loadPanelsGroup2, y: 0, standY: 0, floorY: 0, carryY: 0.07, spot: "backA", riding: [] }
         ];
         shuttleAnim = { mode: "idle", legs: [], leg: null, x: SHUTTLE_HOME.x, z: SHUTTLE_HOME.z, yaw: 0 };
       }

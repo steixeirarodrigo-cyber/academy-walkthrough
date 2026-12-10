@@ -1314,6 +1314,16 @@
       var shuttleAnim = null;
       var crateDocked = true;   // a pallet sits on the cell stand and the arm may use it
 
+      /* the Training Center workbench (Rodrigo, Dec 9, 2026:
+         "This bench is too close of the viewpoint. Move it back") —
+         the equipment bench just west of the Training Center
+         viewpoint (its top is 1.14 m from the viewpoint spot) is
+         shifted back, west and slightly south, as the static
+         geometry is built; the collider pass reads the same
+         positions, so the bench's collision moves with it */
+      var BENCH_BOX = { minX: -15.45, maxX: -13.85, minY: 0.03, maxY: 2.00, minZ: -1.05, maxZ: 0.15 };
+      var BENCH_DX = -1.4, BENCH_DZ = -0.3;
+
       /* ================= the storage AGV ===========================
          The unit-load AGV (the veh_* materials) parked at the far
          west end of the lab at about X -54.5, Z 0.1, just east of
@@ -5574,6 +5584,17 @@
                       for (var a9 = 0; a9 < 9; a9++) { zp.push(g.pos[t * 9 + a9]); zn.push(g.nor[t * 9 + a9]); }
                       for (var a6 = 0; a6 < 6; a6++) zu.push(g.uv[t * 6 + a6]);
                       cobotPool.push({ mat: name, p: zp, n: zn, u: zu });
+                    }
+                    // the Training Center workbench, moved back from
+                    // its viewpoint (see BENCH_BOX above): positions
+                    // are shifted in place, before the static split,
+                    // so the collider pass below reads the bench
+                    // where it now stands
+                    if (triCentroidInBox(g.pos, t, BENCH_BOX)) {
+                      for (var b9 = 0; b9 < 9; b9 += 3) {
+                        g.pos[t * 9 + b9] += BENCH_DX;
+                        g.pos[t * 9 + b9 + 2] += BENCH_DZ;
+                      }
                     }
                     var toShell = !!parsed.shell[g.tri[t]];
                     var dP = toShell ? shP : inP, dN = toShell ? shN : inN, dU = toShell ? shU : inU;

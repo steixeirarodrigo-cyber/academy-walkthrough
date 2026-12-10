@@ -1302,6 +1302,10 @@
       // support of its own: at the cell it rests on the AGV itself.
       var SUPPORT_BOX = { minX: -46.25, maxX: -44.85, minY: -0.01, maxY: 0.52, minZ: -4.50, maxZ: -2.85 };
       var WEST_AGV_BOX = { minX: -54.50, maxX: -53.20, minY: -0.01, maxY: 0.50, minZ: -3.75, maxZ: -1.80 };
+      // the empty pallet stand in front of the far-west storage racks
+      // (white slatted top on dark-green legs — the pallet in Rodrigo's
+      // Dec 10 photo); he asked for it out of the scene
+      var RACK_STAND_BOX = { minX: -54.60, maxX: -53.05, minY: 0.03, maxY: 0.55, minZ: -5.15, maxZ: -3.35 };
       var LOAD_PANEL_MAT = "Tinted glass_Reflective_000000D3_clearcoat";
       function isShuttleAgvMat(name) {
         // veh_ only: the dark-green Reflective geometry under the
@@ -5456,6 +5460,7 @@
                     // (Rodrigo allowed removing it — the shuttle's
                     // drop spot is where it stood)
                     if (isShuttleAgvMat(name) && triCentroidInBox(g.pos, t, WEST_AGV_BOX)) continue;
+                    if ((name.indexOf("Reflective_414F36") === 0 || name.indexOf("Reflective_E6E6E6") === 0) && triCentroidInBox(g.pos, t, RACK_STAND_BOX)) continue;
                     // the shuttle AGV under the north arm's pallet
                     // leaves the static scene and is rebuilt working
                     // in buildShuttle below
@@ -5657,6 +5662,7 @@
                     if ((name.indexOf("Standard_FFB805") === 0 || name.indexOf("Standard_FFFFFF_7202") === 0 || name === LOAD_PANEL_MAT) && triCentroidInBox(pos, i / 9, LOAD_BOX)) continue;
                     if ((name.indexOf("Standard_FFB805") === 0 || name.indexOf("Standard_FFFFFF_7202") === 0 || name === LOAD_PANEL_MAT) && triCentroidInBox(pos, i / 9, BACK_LOAD_BOX)) continue;
                     if ((name.indexOf("Reflective_414F36") === 0 || name.indexOf("Reflective_E6E6E6") === 0) && triCentroidInBox(pos, i / 9, SUPPORT_BOX)) continue;
+                    if ((name.indexOf("Reflective_414F36") === 0 || name.indexOf("Reflective_E6E6E6") === 0) && triCentroidInBox(pos, i / 9, RACK_STAND_BOX)) continue;
                     if (name === "Standard_B38466" && triInBox(pos, i / 9, HOOK_PART_BOX)) continue;
                     // the belt's loose parts now flow and can be
                     // carried off — no lingering colliders for them

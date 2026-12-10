@@ -1367,13 +1367,19 @@
          lane, between the two rack units: purple body
          (Phong_5046FF, X -57.84..-56.84, Z -7.54..-6.09,
          H 0.05..0.86) + dark-red mast and forks (Phong_462538,
-         H up to 2.93, forks reaching Z -5.42), facing the shelf
+         H up to 2.93, forks reaching Z -5.09), facing the shelf
          (+Z, toward the aisle). FORK_HOME is its authored centre.
          (v22 first animated the boxy vehicle in the Storage room
          — Rodrigo laughed: that one is the "estufa"; and the old
          shelf route drove the pallet through the rack unit —
          "o pallet esta indo pela parede".) */
-      var FORK_BOX = { minX: -58.00, maxX: -56.70, minY: -0.02, maxY: 3.00, minZ: -7.70, maxZ: -5.30 };
+      var FORK_BOX = { minX: -58.00, maxX: -56.70, minY: -0.02, maxY: 3.00, minZ: -7.70, maxZ: -5.00 };
+      // v24: maxZ widened -5.30 -> -5.00: the old box clipped the
+      // fork blades (their tips reach Z -5.09), so v23's animated
+      // forklift was collected WITHOUT its forks (40 of 60 tris of
+      // Phong_462538). The two materials occur nowhere else in the
+      // model, so the wider box still collects the vehicle only
+      // (72 tris: 60 mast/forks + 12 body).
       function triInForkBox(P, t) {
         var o = t * 9;
         for (var k = 0; k < 9; k += 3) {
@@ -1386,6 +1392,7 @@
       }
       var FORK_HOME = { x: -57.34, z: -6.82 };
       var forkGroup = null;
+      var forkBlades = null;   // v24: the fork blades subgroup — it rises with the lift
 
       /* ================= the belt conveyor station ===================
          The short belt conveyor by the Training Center (the eq_
@@ -3263,30 +3270,54 @@
 
       function buildForklift(tris, mats) {
         if (!tris.length) return;
-        var parts = {};
+        // v24: the fork blades — the black horizontal bars of
+        // Phong_462538 (measured on the Dec_10 model: H 0.89..0.95,
+        // local z +0.72..+1.73, ahead of the mast face at +0.78) —
+        // are split into their own subgroup, forkBlades, so they
+        // RISE with the lift: they are what carries the pallet
+        // (Rodrigo, Dec 10: "Os garfos pretos horizontais do
+        // forklift sao o que levanta o pallet"). The mast posts
+        // (H 0.11..2.93) and the back panel (H 0.37..2.17) stay
+        // with the body.
+        var parts = {}, bladeParts = {};
+        function isBlade(tr) {
+          if (tr.mat.indexOf("Phong_462538") !== 0) return false;
+          for (var j = 0; j < 9; j += 3) {
+            var y = tr.p[j + 1], lz = tr.p[j + 2] - FORK_HOME.z;
+            if (y < 0.85 || y > 1.00 || lz < 0.65) return false;
+          }
+          return true;
+        }
         for (var i = 0; i < tris.length; i++) {
           var tr = tris[i];
-          var slot = parts[tr.mat];
-          if (!slot) slot = parts[tr.mat] = { P: [], N: [], U: [] };
+          var map = isBlade(tr) ? bladeParts : parts;
+          var slot = map[tr.mat];
+          if (!slot) slot = map[tr.mat] = { P: [], N: [], U: [] };
           for (var j = 0; j < 9; j += 3) {
             slot.P.push(tr.p[j] - FORK_HOME.x, tr.p[j + 1], tr.p[j + 2] - FORK_HOME.z);
             slot.N.push(tr.n[j], tr.n[j + 1], tr.n[j + 2]);
           }
           for (var j2 = 0; j2 < 6; j2++) slot.U.push(tr.u[j2]);
         }
+        function fill(map, parent) {
+          Object.keys(map).forEach(function (mName) {
+            var slot = map[mName];
+            var info = mats[mName];
+            if (!info || !slot.P.length) return;
+            var geo = new THREE.BufferGeometry();
+            geo.setAttribute("position", new THREE.Float32BufferAttribute(slot.P, 3));
+            geo.setAttribute("normal", new THREE.Float32BufferAttribute(slot.N, 3));
+            geo.setAttribute("uv", new THREE.Float32BufferAttribute(slot.U, 2));
+            if (!info.normOk) geo.computeVertexNormals();
+            parent.add(new THREE.Mesh(geo, info.mat));
+          });
+        }
         forkGroup = new THREE.Group();
         forkGroup.position.set(FORK_HOME.x, 0, FORK_HOME.z);
-        Object.keys(parts).forEach(function (mName) {
-          var slot = parts[mName];
-          var info = mats[mName];
-          if (!info || !slot.P.length) return;
-          var geo = new THREE.BufferGeometry();
-          geo.setAttribute("position", new THREE.Float32BufferAttribute(slot.P, 3));
-          geo.setAttribute("normal", new THREE.Float32BufferAttribute(slot.N, 3));
-          geo.setAttribute("uv", new THREE.Float32BufferAttribute(slot.U, 2));
-          if (!info.normOk) geo.computeVertexNormals();
-          forkGroup.add(new THREE.Mesh(geo, info.mat));
-        });
+        fill(parts, forkGroup);
+        forkBlades = new THREE.Group();
+        fill(bladeParts, forkBlades);
+        forkGroup.add(forkBlades);
         scene.add(forkGroup);
       }
 
@@ -3319,11 +3350,21 @@
       // waiting cart. The shelf holds a pallet + two boxes exactly
       // like the cell set's (no cart; the cart stays at the back).
       var SHELF_HOME = { x: -57.31, z: -5.35 };
-      var STAGE_SPOT = { x: -53.84, z: -5.45 };
       var FORK_ROW_Z = -3.655;
+      // the rack's shelf slots (v24): the same column, serviced
+      // from the lane at two levels — the EMPTY pallet waits on
+      // the MIDDLE board and full pallets are stored on the TOP
+      // board (Rodrigo, Dec 10: "coloca na prateleira de cima";
+      // the empty one "reposicionado no meio da prateleira").
+      // Board levels measured on the Dec_10 model: 0.78 / 1.83 /
+      // 2.94; the rest heights keep v23's convention (board +
+      // 0.02, as the old low slot rested at 0.80 over its 0.78
+      // board).
+      var MID_Y = 1.85;    // middle slot rest (pallet bottom)
+      var TOP_Y = 2.96;    // top slot rest (pallet bottom)
       var forkAnim = null;
-      var shelfPallet = null;
-      var stagedPallet = null;
+      var topPallet = null;
+      var midPallet = null;
       var shuttleLoads = [];
       function buildShuttle(agvTrisIn, baseTris, panelTris, backBaseTrisIn, backPanelTrisIn, mats) {
         function fillGroup(tris, cx, cz) {
@@ -3395,20 +3436,21 @@
         ];
         shuttleAnim = { mode: "idle", legs: [], leg: null, x: SHUTTLE_HOME.x, z: SHUTTLE_HOME.z, yaw: 0 };
         // the shelf pallet: a third pallet (pallet + two boxes, no
-        // cart), stored in the rack slot with its boxes empty — it
-        // replaces the authored box-on-pallet that stood there
+        // cart), stored in the rack's MIDDLE slot with its boxes
+        // empty — it replaces the authored box-on-pallet that
+        // stood in the rack (v24: it starts on the middle board)
         if (palTris.length || panelTris.length) {
           var shelfPalG = new THREE.Group();
           shelfPalG.add(fillGroup(palTris, LOAD_HOME.x, LOAD_HOME.z));
           var shelfPanG = fillGroup(panelTris, LOAD_HOME.x, LOAD_HOME.z);
           shelfPanG.visible = false;
           shelfPalG.add(shelfPanG);
-          shelfPalG.position.set(SHELF_HOME.x, 0.34, SHELF_HOME.z);
+          shelfPalG.position.set(SHELF_HOME.x, MID_Y - 0.46, SHELF_HOME.z);
           shelfPalG.rotation.y = Math.PI / 2;
           scene.add(shelfPalG);
-          shelfPallet = { group: shelfPalG, panels: shelfPanG, riding: [], full: false };
+          midPallet = { group: shelfPalG, panels: shelfPanG, riding: [], full: false };
         }
-        forkAnim = { mode: "idle", legs: [], leg: null, x: FORK_HOME.x, z: FORK_HOME.z, yaw: 0, carry: null, carryY: 0, carryRotOff: 0 };
+        forkAnim = { mode: "idle", legs: [], leg: null, x: FORK_HOME.x, z: FORK_HOME.z, yaw: 0, carry: null, carryY: 0, carryRotOff: 0, forkY: 0.95, groundY: 0.95 };
       }
       // the carried load rides on the AGV: its centre keeps the
       // authored offset from the AGV's centre, turning with it
@@ -3513,7 +3555,7 @@
         }
         if (!A.leg) {
           A.leg = A.legs.shift();
-          if (!A.leg) { A.mode = "idle"; return; }
+          if (!A.leg) { A.mode = "idle"; forkRecycleBeat(); return; }
           A.leg.t = 0;
           if (A.leg.kind === "drop" || A.leg.kind === "pickup") {
             A.leg.loadX = A.leg.load.group.position.x;
@@ -3558,25 +3600,46 @@
       /* ================= the rack forklift works =================
          The second movement (Rodrigo, Dec 10, 2026): a leg machine
          like the shuttle's, driving the blue rack-lane forklift
-         (buildForklift's group; v20/v21 drove the AGV and v22
-         the Storage "estufa" — Rodrigo corrected both). It carries a
-         PALLET subgroup (scene-attached while carried), centred on
-         the vehicle, the pallet's bottom at A.carryY. Legs: move /
-         rotate (the pallet follows), lift (pallet height only),
-         slide (the vehicle moves while the pallet stays put
-         horizontally — the pickup/drop read — or follows into the
-         rack, when the leg says so). One cycle, triggered once the
-         shuttle has left a full set at the back: stage the shelf's
-         pallet on the buffer spot, store the full pallet on the
-         shelf, then set the staged (now empty) pallet onto the
-         waiting cart and go home. */
-      var FORK_OFF = 0.55;
+         (buildForklift's group; v20/v21 drove the AGV and v22 the
+         Storage "estufa" — Rodrigo corrected both). It carries a
+         PALLET subgroup (scene-attached while carried) ON ITS
+         FORKS: the pallet's back edge rests against the mast face
+         and its bottom sits on the fork blades, and the blades
+         rise with the lift. Legs: move / rotate (the pallet
+         follows), lift (with a pallet: pallet + forks together;
+         without one: the forks alone are positioned for the next
+         pickup). The v24 sequence (Rodrigo, Dec 10): (1) pick the
+         FULL pallet off the waiting cart at the back park;
+         (2) store it on the TOP shelf; (3) pick the EMPTY pallet
+         from the MIDDLE shelf; (4) deliver it onto the waiting
+         cart; drive home. No staging any more. A stored pallet
+         is emptied and moved back to the middle slot when the
+         shuttle completes an exchange (forkRecycleBeat), so the
+         loop never starves. */
+      // FORK_OFF: how far ahead of the vehicle's centre the
+      // carried pallet's centre rides. Measured on the Dec_10
+      // model: the mast face sits at local +0.78 and the pallet
+      // boards span 0.61 either side of the set centre, so with
+      // FORK_OFF = 0.78 + 0.61 the pallet's back edge touches the
+      // mast face and the pallet rests over the blades (which
+      // reach local +1.73). v23's 0.55 sank the pallet into the
+      // body — Rodrigo: "O pallet esta entrando nele. Deve parar
+      // no garfo."
+      var FORK_OFF = 1.39;
+      // the blades' authored top height; A.forkY is the blades'
+      // current top height and A.groundY the carryY reference it
+      // is measured against (forkBlades.y = forkY - groundY puts
+      // the blade tops exactly at forkY)
+      var BLADES_TOP0 = 0.95;
       function forkFollow() {
         var A = forkAnim;
-        if (!A || !A.carry) return;
+        if (!A) return;
+        if (forkBlades) forkBlades.position.y = A.forkY - A.groundY;
+        if (!A.carry) return;
         // the pallet rides on the forks, FORK_OFF ahead of the
         // vehicle's centre in its facing direction (the authored
-        // facing is +Z, so forward = (sin yaw, cos yaw))
+        // facing is +Z, so forward = (sin yaw, cos yaw)); its
+        // bottom rests on the blades at A.carryY
         A.carry.group.position.set(A.x + Math.sin(A.yaw) * FORK_OFF, A.carryY - 0.46, A.z + Math.cos(A.yaw) * FORK_OFF);
         A.carry.group.rotation.y = A.yaw + A.carryRotOff;
       }
@@ -3604,18 +3667,38 @@
         P.riding = [];
         P.full = false;
       }
+      function forkRecycleBeat() {
+        // the shuttle just completed an exchange: if a full pallet
+        // is stored on the top shelf and the middle slot is empty,
+        // the stored pallet comes back empty (forkClearPallet
+        // returns its parts to the oval loop) and moves down to
+        // the middle slot — the next empty the forklift delivers
+        if (!topPallet || !topPallet.full || midPallet) return;
+        var P = topPallet;
+        forkClearPallet(P);
+        P.group.position.set(SHELF_HOME.x, MID_Y - 0.46, SHELF_HOME.z);
+        P.group.rotation.set(0, Math.PI / 2, 0);
+        midPallet = P;
+        topPallet = null;
+      }
       function forkStart(S) {
         var A = forkAnim;
-        var SP = shelfPallet;
         var FP = S.pallet;
+        var MP = midPallet;
         var PARK = { x: S.group.position.x, z: S.group.position.z };
         var W = Math.PI / 2;
+        var CART_Y = 0.46;              // pallet bottom resting on a cart
+        var TRAVEL_Y = 0.60;            // carry height that clears the carts
+        var TOP_IN_Y = TOP_Y + 0.06;    // approach height at the top slot
+        var MID_IN_Y = MID_Y + 0.06;    // approach height at the middle slot
+        var SLOT_Z_IN = SHELF_HOME.z - FORK_OFF;  // vehicle z with the
+                                                  // pallet centred on the slot
         function dur(x0, z0, x1, z1) {
           var d = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)) / 0.95;
           return Math.max(1.2, Math.min(14, d));
         }
         var legs = [];
-        var cx = A.x, cz = A.z, cyaw = A.yaw;
+        var cx = A.x, cz = A.z, cyaw = A.yaw, cv = A.forkY;
         function mv(tx, tz, onStart, onEnd) {
           legs.push({ kind: "move", dur: dur(cx, cz, tx, tz), fx: cx, fz: cz, tx: tx, tz: tz, onStart: onStart || null, onEnd: onEnd || null });
           cx = tx; cz = tz;
@@ -3624,94 +3707,84 @@
           legs.push({ kind: "rotate", dur: 1.6, fy: cyaw, ty: ty });
           cyaw = ty;
         }
-        function liftTo(fy, ty) {
-          legs.push({ kind: "lift", dur: 1.4, fy: fy, ty: ty });
+        function liftTo(ty) {
+          legs.push({ kind: "lift", dur: Math.max(1.4, Math.abs(ty - cv) * 1.1), fy: cv, ty: ty });
+          cv = ty;
         }
-        function slide(tx, tz, fy, ty, loadP, follow, onStart, onEnd) {
-          legs.push({ kind: "slide", dur: Math.max(1.8, dur(cx, cz, tx, tz)), fx: cx, fz: cz, tx: tx, tz: tz, fy: fy, ty: ty, load: loadP, follow: !!follow, onStart: onStart, onEnd: onEnd });
-          cx = tx; cz = tz;
+        function attachNow(P, restY) {
+          scene.attach(P.group);
+          A.carry = P; A.carryY = restY; A.forkY = restY; A.groundY = BLADES_TOP0;
+          A.carryRotOff = P.group.rotation.y - A.yaw;
         }
         // The forklift works from the lane between the two rack
         // units and carries pallets on its forks (FORK_OFF ahead
-        // of its centre). Travel carry height 0.87 clears the
-        // shelf board (0.78) and the carts. Facing: yaw 0 = +Z
-        // (toward the aisle, as authored), W = +X, PI = -Z.
-        var TRAVEL_Y = 0.87;
-        // phase 1: fetch the shelf pallet and stage it east of the racks
-        mv(SHELF_HOME.x, -5.90, null, function () {
-          forkClearPallet(SP);
-          scene.attach(SP.group);
-          A.carry = SP; A.carryY = 0.80; A.carryRotOff = SP.group.rotation.y - A.yaw;
-          shelfPallet = null;
-        });
-        liftTo(0.80, TRAVEL_Y);
-        mv(SHELF_HOME.x, FORK_HOME.z);
+        // of its centre). Facing: yaw 0 = +Z (toward the aisle,
+        // as authored), W = +X, PI = -Z. One leg drives the
+        // vehicle SOUTH in reverse (phase 2, into the lane): with
+        // the pallet riding 1.39 ahead, leading it south would
+        // push it into the south rack unit, so the pallet trails.
+        // phase 1: pick the FULL pallet off the waiting cart
         rot(W);
         mv(-54.60, FORK_HOME.z);
         rot(0);
-        mv(-54.60, STAGE_SPOT.z);
-        rot(W);
-        mv(STAGE_SPOT.x - 0.55, STAGE_SPOT.z);
-        liftTo(TRAVEL_Y, 0.00);
-        mv(-54.60, STAGE_SPOT.z, function () {
-          stagedPallet = SP; A.carry = null;
-        }, null);
-        // phase 2: fetch the full pallet at the back and store it on the shelf
-        rot(Math.PI);
         mv(-54.60, FORK_ROW_Z);
         rot(W);
-        mv(PARK.x - 1.10, FORK_ROW_Z);
-        mv(PARK.x - 0.55, FORK_ROW_Z, null, function () {
-          scene.attach(FP.group);
-          A.carry = FP; A.carryY = 0.46; A.carryRotOff = FP.group.rotation.y - A.yaw;
+        liftTo(CART_Y);            // forks alone: down to the cart pallet's underside
+        mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z);
+        mv(PARK.x - FORK_OFF, FORK_ROW_Z, null, function () {
+          attachNow(FP, CART_Y);
           S.pallet = null;
         });
-        liftTo(0.46, TRAVEL_Y);
-        mv(PARK.x - 1.10, FORK_ROW_Z);
-        rot(-W);
-        mv(-54.60, FORK_ROW_Z);
-        rot(0);
-        mv(-54.60, FORK_HOME.z);
-        rot(-W);
-        mv(SHELF_HOME.x, FORK_HOME.z);
-        rot(0);
-        mv(SHELF_HOME.x, -5.90);
-        liftTo(TRAVEL_Y, 0.80);
-        mv(SHELF_HOME.x, FORK_HOME.z, function () {
-          shelfPallet = FP; A.carry = null;
-        }, null);
-        // phase 3: bring the staged (now empty) pallet onto the waiting cart
-        rot(W);
-        mv(-54.60, FORK_HOME.z);
-        rot(0);
-        mv(-54.60, STAGE_SPOT.z);
-        rot(W);
-        mv(STAGE_SPOT.x - 0.55, STAGE_SPOT.z, null, function () {
-          A.carry = SP; A.carryY = 0.00; A.carryRotOff = SP.group.rotation.y - A.yaw;
-          stagedPallet = null;
-        });
-        liftTo(0.00, TRAVEL_Y);
-        mv(-54.60, STAGE_SPOT.z);
-        rot(Math.PI);
-        mv(-54.60, FORK_ROW_Z);
-        rot(W);
-        mv(PARK.x - 0.55, FORK_ROW_Z);
-        liftTo(TRAVEL_Y, 0.46);
-        mv(PARK.x - 1.10, FORK_ROW_Z, function () {
-          S.group.attach(SP.group);
-          SP.group.position.set(0, 0, 0);
-          SP.group.rotation.set(0, 0, 0);
-          S.pallet = SP; SP.full = false; A.carry = null;
-        }, null);
-        // phase 4: back into the rack lane, facing the shelf again
+        liftTo(TRAVEL_Y);
+        mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z);
+        // phase 2: store the full pallet on the TOP shelf
         rot(Math.PI);
         rot(Math.PI * 1.5);
         mv(-54.60, FORK_ROW_Z);
-        rot(0);
+        rot(Math.PI * 2);
+        mv(-54.60, FORK_HOME.z);   // south into the lane, in reverse (pallet trailing)
+        rot(Math.PI * 1.5);
+        mv(SHELF_HOME.x, FORK_HOME.z);
+        liftTo(TOP_IN_Y);          // rise to the top slot facing west, in the open lane
+        rot(Math.PI * 2);
+        mv(SHELF_HOME.x, SLOT_Z_IN);
+        liftTo(TOP_Y);
+        mv(SHELF_HOME.x, FORK_HOME.z, function () {
+          topPallet = FP; A.carry = null;
+        }, null);
+        // phase 3: pick the EMPTY pallet from the MIDDLE shelf
+        liftTo(MID_Y);             // forks alone: down to the middle pallet's underside
+        mv(SHELF_HOME.x, SLOT_Z_IN, null, function () {
+          attachNow(MP, MID_Y);
+          midPallet = null;
+        });
+        liftTo(MID_IN_Y);
+        mv(SHELF_HOME.x, FORK_HOME.z);
+        liftTo(TRAVEL_Y);
+        // phase 4: deliver the empty pallet onto the waiting cart
+        rot(Math.PI * 2.5);
         mv(-54.60, FORK_HOME.z);
-        rot(-W);
+        rot(Math.PI * 2);
+        mv(-54.60, FORK_ROW_Z);
+        rot(Math.PI * 2.5);
+        mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z);
+        mv(PARK.x - FORK_OFF, FORK_ROW_Z);
+        liftTo(CART_Y);
+        mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z, function () {
+          S.group.attach(MP.group);
+          MP.group.position.set(0, 0, 0);
+          MP.group.rotation.set(0, 0, 0);
+          S.pallet = MP; MP.full = false; A.carry = null;
+        }, null);
+        // phase 5: back into the rack lane, facing the shelf again
+        rot(Math.PI * 3);
+        rot(Math.PI * 3.5);
+        mv(-54.60, FORK_ROW_Z);
+        rot(Math.PI * 3);
+        mv(-54.60, FORK_HOME.z);
+        rot(Math.PI * 3.5);
         mv(FORK_HOME.x, FORK_HOME.z);
-        rot(0);
+        rot(Math.PI * 4);
         A.mode = "run";
         A.legs = legs;
         A.leg = null;
@@ -3720,7 +3793,7 @@
         var A = forkAnim;
         if (!A || !forkGroup) return;
         if (A.mode === "idle") {
-          if (shuttleAnim && shuttleAnim.mode === "idle" && crateDocked && shelfPallet && !stagedPallet) {
+          if (shuttleAnim && shuttleAnim.mode === "idle" && crateDocked && midPallet && !topPallet) {
             for (var i = 0; i < shuttleLoads.length; i++) {
               var S = shuttleLoads[i];
               if ((S.spot === "backA" || S.spot === "backB") && S.pallet && S.pallet.full) { forkStart(S); break; }
@@ -3752,7 +3825,9 @@
           forkGroup.rotation.y = A.yaw;
           forkFollow();
         } else if (L.kind === "lift") {
-          A.carryY = L.fy + (L.ty - L.fy) * e;
+          var v = L.fy + (L.ty - L.fy) * e;
+          if (A.carry) A.carryY = v;
+          A.forkY = v;
           forkFollow();
         } else if (L.kind === "slide") {
           A.x = L.fx + (L.tx - L.fx) * e;

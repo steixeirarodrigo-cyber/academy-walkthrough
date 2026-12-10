@@ -5138,6 +5138,26 @@
             spawnOvalPart(ovalNearestS(ins.ox, ins.oz).s, ins.tpl, 0);
           }
         }
+        // v21: six extra black panels join the loop, midway
+        // between the authored ones. Since v20 the placed panels
+        // stay in the boxes (they no longer recycle at every swap;
+        // they return only when the forklift lifts a stored pallet
+        // off the shelf), so the loop needs a deeper stock — with
+        // only the six authored panels the arm starved after the
+        // first set (four parked on the shelf, two left to fill
+        // with, and the swap needs four).
+        if (ovalTemplates.length && ovalTemplates[0]) {
+          var tpl0s = [];
+          for (i = 0; i < OVAL_INSTANCES.length; i++) {
+            if (OVAL_INSTANCES[i].tpl === 0) tpl0s.push(ovalNearestS(OVAL_INSTANCES[i].ox, OVAL_INSTANCES[i].oz).s);
+          }
+          tpl0s.sort(function (a2, b2) { return a2 - b2; });
+          for (i = 0; i < tpl0s.length; i++) {
+            var sA = tpl0s[i];
+            var sB = (i + 1 < tpl0s.length) ? tpl0s[i + 1] : tpl0s[0] + ovalPath.total;
+            spawnOvalPart((sA + sB) / 2, 0, 0);
+          }
+        }
       }
       function updateOvalStation(dt) {
         if (!ovalPath) return;

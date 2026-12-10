@@ -1361,6 +1361,26 @@
       }
       var AGV_HOME = { x: -54.50, z: 0.08 };
       var agvGroup = null, agvAnim = null;
+      /* The blue forklift inside the Storage (Rodrigo, Dec 10,
+         2026: "O segundo movimento quem faz é o Forklift Azul de
+         dentro do Estoque. Nao o AGV") — a boxy eq_* vehicle with
+         a blue roof at X -62.55..-60.19, Z 1.18..2.94, H 0..2.38,
+         cab at its east end. It leaves the static scene the same
+         way and is rebuilt in buildForklift; from v22 it does the
+         second movement and the AGV is parked again. */
+      var FORK_BOX = { minX: -62.65, maxX: -60.10, minY: -0.02, maxY: 2.45, minZ: 1.10, maxZ: 3.00 };
+      function triInForkBox(P, t) {
+        var o = t * 9;
+        for (var k = 0; k < 9; k += 3) {
+          var vx = P[o + k], vy = P[o + k + 1], vz = P[o + k + 2];
+          if (vx < FORK_BOX.minX || vx > FORK_BOX.maxX ||
+              vy < FORK_BOX.minY || vy > FORK_BOX.maxY ||
+              vz < FORK_BOX.minZ || vz > FORK_BOX.maxZ) return false;
+        }
+        return true;
+      }
+      var FORK_HOME = { x: -61.30, z: 2.06 };
+      var forkGroup = null;
 
       /* ================= the belt conveyor station ===================
          The short belt conveyor by the Training Center (the eq_
@@ -3231,10 +3251,38 @@
           agvGroup.add(new THREE.Mesh(geo, info.mat));
         });
         scene.add(agvGroup);
-        // This AGV was parked through v19 (Rodrigo, Dec 9: "You
-        // can stop the movement of the other AGV"). From v20 it
-        // works again — as the rack forklift (Rodrigo, Dec 10):
-        // updateAgv stays unused; updateForklift drives the group.
+        // This AGV stays parked (Rodrigo, Dec 9: "You can stop
+        // the movement of the other AGV"; Dec 10: the second
+        // movement belongs to the blue forklift, not the AGV).
+      }
+
+      function buildForklift(tris, mats) {
+        if (!tris.length) return;
+        var parts = {};
+        for (var i = 0; i < tris.length; i++) {
+          var tr = tris[i];
+          var slot = parts[tr.mat];
+          if (!slot) slot = parts[tr.mat] = { P: [], N: [], U: [] };
+          for (var j = 0; j < 9; j += 3) {
+            slot.P.push(tr.p[j] - FORK_HOME.x, tr.p[j + 1], tr.p[j + 2] - FORK_HOME.z);
+            slot.N.push(tr.n[j], tr.n[j + 1], tr.n[j + 2]);
+          }
+          for (var j2 = 0; j2 < 6; j2++) slot.U.push(tr.u[j2]);
+        }
+        forkGroup = new THREE.Group();
+        forkGroup.position.set(FORK_HOME.x, 0, FORK_HOME.z);
+        Object.keys(parts).forEach(function (mName) {
+          var slot = parts[mName];
+          var info = mats[mName];
+          if (!info || !slot.P.length) return;
+          var geo = new THREE.BufferGeometry();
+          geo.setAttribute("position", new THREE.Float32BufferAttribute(slot.P, 3));
+          geo.setAttribute("normal", new THREE.Float32BufferAttribute(slot.N, 3));
+          geo.setAttribute("uv", new THREE.Float32BufferAttribute(slot.U, 2));
+          if (!info.normOk) geo.computeVertexNormals();
+          forkGroup.add(new THREE.Mesh(geo, info.mat));
+        });
+        scene.add(forkGroup);
       }
 
       /* ================= build the pallet shuttle =================
@@ -3355,7 +3403,7 @@
           scene.add(shelfPalG);
           shelfPallet = { group: shelfPalG, panels: shelfPanG, riding: [], full: false };
         }
-        forkAnim = { mode: "idle", legs: [], leg: null, x: AGV_HOME.x, z: AGV_HOME.z, yaw: 0, carry: null, carryY: 0, carryRotOff: 0 };
+        forkAnim = { mode: "idle", legs: [], leg: null, x: FORK_HOME.x, z: FORK_HOME.z, yaw: 0, carry: null, carryY: 0, carryRotOff: 0 };
       }
       // the carried load rides on the AGV: its centre keeps the
       // authored offset from the AGV's centre, turning with it
@@ -3504,7 +3552,9 @@
 
       /* ================= the rack forklift works =================
          The second movement (Rodrigo, Dec 10, 2026): a leg machine
-         like the shuttle's, driving buildAgv's group. It carries a
+         like the shuttle's, driving the blue Storage forklift
+         (buildForklift's group; v20/v21 drove the AGV — Rodrigo
+         corrected that on Dec 10). It carries a
          PALLET subgroup (scene-attached while carried), centred on
          the vehicle, the pallet's bottom at A.carryY. Legs: move /
          rotate (the pallet follows), lift (pallet height only),
@@ -3572,9 +3622,18 @@
           legs.push({ kind: "slide", dur: Math.max(1.8, dur(cx, cz, tx, tz)), fx: cx, fz: cz, tx: tx, tz: tz, fy: fy, ty: ty, load: loadP, follow: !!follow, onStart: onStart, onEnd: onEnd });
           cx = tx; cz = tz;
         }
-        // phase 1: fetch the shelf pallet and stage it on the buffer spot
+        // phase 0: out of the Storage — east inside the room,
+        // north through the wide opening in its north wall, east
+        // along the yard, north to the working row by the racks
+        mv(-59.50, FORK_HOME.z);
         rot(W);
-        mv(AGV_HOME.x, FORK_ROW_Z);
+        mv(-59.50, -2.40);
+        rot(0);
+        mv(-54.60, -2.40);
+        rot(W);
+        mv(-54.60, FORK_ROW_Z);
+        rot(0);
+        // phase 1: fetch the shelf pallet and stage it on the buffer spot
         rot(Math.PI);
         mv(SHELF_HOME.x, FORK_ROW_Z);
         rot(W);
@@ -3624,10 +3683,16 @@
           SP.group.rotation.set(0, 0, 0);
           S.pallet = SP; SP.full = false; A.carry = null;
         });
-        // phase 4: back home
-        mv(AGV_HOME.x, FORK_ROW_Z);
+        // phase 4: back into the Storage, the way it came out
+        mv(-54.60, FORK_ROW_Z);
         rot(-W);
-        mv(AGV_HOME.x, AGV_HOME.z);
+        mv(-54.60, -2.40);
+        rot(-Math.PI);
+        mv(-59.50, -2.40);
+        rot(-W);
+        mv(-59.50, FORK_HOME.z);
+        rot(-Math.PI);
+        mv(FORK_HOME.x, FORK_HOME.z);
         rot(0);
         A.mode = "run";
         A.legs = legs;
@@ -3635,7 +3700,7 @@
       }
       function updateForklift(dt) {
         var A = forkAnim;
-        if (!A || !agvGroup) return;
+        if (!A || !forkGroup) return;
         if (A.mode === "idle") {
           if (shuttleAnim && shuttleAnim.mode === "idle" && crateDocked && shelfPallet && !stagedPallet) {
             for (var i = 0; i < shuttleLoads.length; i++) {
@@ -3662,11 +3727,11 @@
         if (L.kind === "move") {
           A.x = L.fx + (L.tx - L.fx) * e;
           A.z = L.fz + (L.tz - L.fz) * e;
-          agvGroup.position.set(A.x, 0, A.z);
+          forkGroup.position.set(A.x, 0, A.z);
           forkFollow();
         } else if (L.kind === "rotate") {
           A.yaw = L.fy + (L.ty - L.fy) * e;
-          agvGroup.rotation.y = A.yaw;
+          forkGroup.rotation.y = A.yaw;
           forkFollow();
         } else if (L.kind === "lift") {
           A.carryY = L.fy + (L.ty - L.fy) * e;
@@ -3674,7 +3739,7 @@
         } else if (L.kind === "slide") {
           A.x = L.fx + (L.tx - L.fx) * e;
           A.z = L.fz + (L.tz - L.fz) * e;
-          agvGroup.position.set(A.x, 0, A.z);
+          forkGroup.position.set(A.x, 0, A.z);
           A.carryY = L.fy + (L.ty - L.fy) * e;
           if (L.load) {
             if (L.follow) forkFollow();
@@ -5594,7 +5659,7 @@
                 var humPool = [];
                 var armTrisA = [];
                 var armTrisB = [];
-                var agvTris = [];
+                var agvTris = [], forkTris = [];
                 var shuttleTris = [];
                 var loadBaseTris = [];
                 var loadPanelTris = [];
@@ -5702,6 +5767,17 @@
                       for (var a9 = 0; a9 < 9; a9++) { vp.push(g.pos[t * 9 + a9]); vn.push(g.nor[t * 9 + a9]); }
                       for (var a6 = 0; a6 < 6; a6++) vu.push(g.uv[t * 6 + a6]);
                       agvTris.push({ mat: name, p: vp, n: vn, u: vu });
+                      continue;
+                    }
+                    // the blue forklift inside the Storage leaves the
+                    // static scene the same way (eq_*/blue_*
+                    // materials, inside its box) and is rebuilt
+                    // driving in buildForklift below
+                    if ((name.indexOf("eq_") === 0 || name.indexOf("blue_") === 0) && triInForkBox(g.pos, t)) {
+                      var fp2 = [], fn2 = [], fu2 = [];
+                      for (var a9 = 0; a9 < 9; a9++) { fp2.push(g.pos[t * 9 + a9]); fn2.push(g.nor[t * 9 + a9]); }
+                      for (var a6 = 0; a6 < 6; a6++) fu2.push(g.uv[t * 6 + a6]);
+                      forkTris.push({ mat: name, p: fp2, n: fn2, u: fu2 });
                       continue;
                     }
                     // the Dec_10 export's second new AGV, parked at
@@ -5901,6 +5977,7 @@
                     if (name === ARM_PART_MATS[0] && triInBox(pos, i / 9, ARM_PART_BOXES[0])) continue;
                     if (name === ARM_PART_MATS[1] && triInBox(pos, i / 9, ARM_PART_BOXES[1])) continue;
                     if (name.indexOf("veh_") === 0 && triInAgvBox(pos, i / 9)) continue;
+                    if ((name.indexOf("eq_") === 0 || name.indexOf("blue_") === 0) && triInForkBox(pos, i / 9)) continue;
                     // the conveyor hooks ride their loop — no
                     // lingering colliders at their authored spots
                     if (name.indexOf("Carbon") === 0 && triInBox(pos, i / 9, HOOK_BAND)) continue;
@@ -5952,6 +6029,8 @@
                 armTrisA = armTrisB = null;
                 buildAgv(agvTris, matsByName);
                 agvTris = null;
+                buildForklift(forkTris, matsByName);
+                forkTris = null;
                 buildShuttle(shuttleTris, loadBaseTris, loadPanelTris, backBaseTris, backPanelTris, matsByName);
                 shuttleTris = loadBaseTris = loadPanelTris = backBaseTris = backPanelTris = null;
                 buildBeltStation(matsByName);

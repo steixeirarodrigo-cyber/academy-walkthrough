@@ -1693,29 +1693,38 @@
       function startOrbit() {
         setMode("orbit");
         if (orbit) {
-          // Rodrigo's very top view (Dec 10, 2026 — supersedes the
-          // Dec 7 tilted framing): Overview opens with the camera
-          // directly overhead, a true nadir view with no tilt,
-          // centred on the whole building footprint (X -66.8…25.0,
-          // Z -15.2…63.7; centre (-20.9, 24.3)) and oriented as
-          // before — factory / Storage end to the left, Lobby /
+          // Rodrigo's very top view of the LAB ONLY (Dec 10, 2026 —
+          // v27 framed the model's whole footprint and he corrected
+          // it the same day: "Foque no máximo tamanho para
+          // centralizar no Lab only"). Overview opens with the
+          // camera directly overhead, a true nadir view with no
+          // tilt, centred on the lab block and zoomed to the
+          // maximum size that keeps the whole lab in frame. The
+          // lab bounds are measured from the model itself: the
+          // union of the lab's own exterior walls (the 75 wall_ext
+          // groups, all <= 3.5 m tall — north wall at Z -13.78,
+          // south wall at Z 5.97, west wall at X -66.13, east wall
+          // at X 12.52) gives X -66.13…12.52 x Z -13.78…5.97
+          // (78.65 x 19.75 m), centre (-26.81, -3.90). That block
+          // holds all five viewpoints, the Storage racks, the
+          // north-arm cell and conveyor and the Spot patrol area;
+          // the tall shell grid and the open warehouse floor south
+          // of the lab's south wall (the model's Z out to 63.7)
+          // are outside it and stay out of frame. Orientation is
+          // unchanged — factory / Storage end to the left, Lobby /
           // Showroom end to the right, the room strip along the
-          // top, the open floor below it and the apron just
-          // outside the south wall at the bottom. The height fits
-          // the footprint on both axes: wide enough that the long
-          // axis fills the frame's width, tall enough that the
-          // full depth (rooms to south wall, plus a strip outside
-          // it) stays in frame; on a near-square screen the two
-          // fits coincide and the lab sits edge to edge, exactly
-          // as in his screenshot. OrbitControls' own polar clamp
-          // holds a hair of offset toward +Z, which is what pins
-          // the screen orientation (+X right, -Z up-screen) with
-          // the camera effectively straight down. From here
-          // orbiting and zooming stay free, exactly as before.
-          var cx = -20.9, cz = 24.3;
+          // top. The height fits the lab on both axes with a small
+          // ~1.5 m apron: at a wide aspect the 78.65 m width is
+          // the binding fit and the lab fills the frame's width;
+          // OrbitControls' own polar clamp holds a hair of offset
+          // toward +Z, which is what pins the screen orientation
+          // (+X right, -Z up-screen) with the camera effectively
+          // straight down. From here orbiting and zooming stay
+          // free, exactly as before.
+          var cx = -26.81, cz = -3.90;
           var tanH = Math.tan(34 * Math.PI / 180); // half the 68° fov
-          var hW = 48.4 / (tanH * camera.aspect);  // 91.8 m axis + margin across the width
-          var hH = 42.0 / tanH;                    // 78.9 m depth + apron along the height
+          var hW = 40.83 / (tanH * camera.aspect); // lab half-width 39.33 m + apron, across the width
+          var hH = 11.38 / tanH;                   // lab half-depth 9.88 m + apron, along the height
           var h = Math.max(hW, hH);
           if (h < 30) h = 30;
           if (h > 165) h = 165;

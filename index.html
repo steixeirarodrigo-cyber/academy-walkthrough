@@ -1286,7 +1286,14 @@
          cleared at the back); the panels the arm places ride as
          oval parts, the same parts as always. */
       var SHUTTLE_BOX = { minX: -46.05, maxX: -45.00, minY: -0.01, maxY: 0.50, minZ: -4.50, maxZ: -2.70 };
-      var LOAD_BOX = { minX: -46.25, maxX: -44.85, minY: 0.40, maxY: 1.32, minZ: -4.50, maxZ: -3.00 };
+      var LOAD_BOX = { minX: -46.25, maxX: -44.85, minY: 0.40, maxY: 1.32, minZ: -4.50, maxZ: -2.85 };
+      // v17: maxZ widened -3.00 -> -2.85 (Rodrigo, Dec 9): the front
+      // wall of the front yellow bin (18 FFB805 tris, centroids
+      // Z -2.94..-2.96), the leaning panels' front tips (79 Tinted
+      // tris) and the pallet's front boards (35 white tris) sat
+      // south of -3.00 and were left standing when the set left;
+      // the replica missed them too, being built from these pools.
+      // Widening adds exactly those 132 tris and nothing else.
       var BACK_LOAD_BOX = { minX: -49.20, maxX: -47.65, minY: 0.00, maxY: 1.32, minZ: -4.50, maxZ: -2.85 };
       // the cell pallet's SUPPORT (Rodrigo: "o palete e o suporte do
       // pallet sao movidos") — the dark-green frame on legs under

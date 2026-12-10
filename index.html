@@ -1239,19 +1239,28 @@
         ready:   { psi: 1.3651,  alpha: -1.1468, beta: 1.2338 },
         pick:    { psi: 1.3651,  alpha: -0.4839, beta: 1.4314 },
         carry:   { psi: 0.2130,  alpha: -1.2549, beta: 1.1690 },
-        placeHi: { psi: -0.2738, alpha: -0.1939, beta: 0.1880 },
-        place:   { psi: -0.2738, alpha: 0.1381,  beta: 0.2437 }
+        placeHi: { psi: -0.3022, alpha: -0.6347, beta: 0.4900 },
+        place:   { psi: -0.3022, alpha: -0.4114, beta: 0.8034 }
       };
       // where a placed panel comes to rest in the pallet's north
-      // crate: the authored panels' own fitted transforms,
+      // crate: the authored panels' own fitted transforms.
+      // Dec_10 re-fit (Dec 9, 2026): Rodrigo raised the pallet onto
+      // a stand over the cell AGV and shifted it west — the whole
+      // crate assembly moved (-0.305, +0.398, +0.024) against the
+      // Dec_07 export (measured on the authored panels and bins),
+      // so the slots and the placeHi/place grip points moved by
+      // the same delta and the two poses were re-solved on the
+      // arm's measured links (FK-verified to under a millimetre;
+      // the place pose keeps its tool pitch, the transit hover's
+      // pitch relaxes about 8 degrees to reach the higher point).
       // interleaved between them and stacked a second layer deep
       // as the crate fills (positions are part-origin placements,
       // quaternions the authored lean of each layer)
       var ARM_SLOTS = [
-        { pos: [-45.3377, 0.4930, -4.1200], quat: [-0.5021, 0.1183, 0.0108, 0.8566], part: null },
-        { pos: [-45.3447, 0.5057, -3.8550], quat: [-0.6329, 0.0300, 0.0611, 0.7712], part: null },
-        { pos: [-45.3377, 0.6500, -4.0200], quat: [-0.5021, 0.1183, 0.0108, 0.8566], part: null },
-        { pos: [-45.3447, 0.6600, -3.9200], quat: [-0.6329, 0.0300, 0.0611, 0.7712], part: null }
+        { pos: [-45.6427, 0.8910, -4.0960], quat: [-0.5021, 0.1183, 0.0108, 0.8566], part: null },
+        { pos: [-45.6497, 0.9037, -3.8310], quat: [-0.6329, 0.0300, 0.0611, 0.7712], part: null },
+        { pos: [-45.6427, 1.0480, -3.9960], quat: [-0.5021, 0.1183, 0.0108, 0.8566], part: null },
+        { pos: [-45.6497, 1.0580, -3.8960], quat: [-0.6329, 0.0300, 0.0611, 0.7712], part: null }
       ];
       var armPickS = -1;   // the pick point's arc position, fitted once the loop path exists
 

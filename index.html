@@ -3349,7 +3349,7 @@
       // the shelf's pallet back — emptied while stored — onto the
       // waiting cart. The shelf holds a pallet + two boxes exactly
       // like the cell set's (no cart; the cart stays at the back).
-      var SHELF_HOME = { x: -57.31, z: -5.35 };
+      var SHELF_HOME = { x: -57.31, z: -4.63 };
       var FORK_ROW_Z = -3.655;
       // the rack's shelf slots (v24): the same column, serviced
       // from the lane at two levels — the EMPTY pallet waits on
@@ -3359,7 +3359,18 @@
       // Board levels measured on the Dec_10 model: 0.78 / 1.83 /
       // 2.94; the rest heights keep v23's convention (board +
       // 0.02, as the old low slot rested at 0.80 over its 0.78
-      // board).
+      // board). v25: the slot centre moved from Z -5.35 to the
+      // boards' depth centre, Z -4.63 (the decks at both working
+      // levels span Z -5.23..-4.04, the unit frame -5.25..-3.94):
+      // at -5.35 the stored pallet's front half hung out of the
+      // rack toward the lane — Rodrigo (Dec 10): "Os pallets na
+      // estante nao estao totalmente inseridos no fundo da
+      // estante. Vamos coloca-los para o fundo." Stored footprint
+      // is now Z -5.24..-4.02, fully inside the unit; the drive-in
+      // endpoint follows from FORK_OFF (SLOT_Z_IN = -6.02), and
+      // the mast face (vehicle + 0.78) reaches Z -5.24, flush
+      // with the rack's front plane (-5.25) — only the forks
+      // reach in, as they should.
       var MID_Y = 1.85;    // middle slot rest (pallet bottom)
       var TOP_Y = 2.96;    // top slot rest (pallet bottom)
       var forkAnim = null;
@@ -3615,7 +3626,12 @@
          cart; drive home. No staging any more. A stored pallet
          is emptied and moved back to the middle slot when the
          shuttle completes an exchange (forkRecycleBeat), so the
-         loop never starves. */
+         loop never starves. v25 (Rodrigo, Dec 10): the shelf
+         slots moved to the boards' depth centre (Z -4.63) so
+         stored pallets sit fully inside the rack, and the
+         phase-2 turn off the row moved east to X -53.70 so the
+         carried pallet clears the blue wall column at
+         (-55.98, -3.57). */
       // FORK_OFF: how far ahead of the vehicle's centre the
       // carried pallet's centre rides. Measured on the Dec_10
       // model: the mast face sits at local +0.78 and the pallet
@@ -3737,12 +3753,21 @@
         });
         liftTo(TRAVEL_Y);
         mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z);
-        // phase 2: store the full pallet on the TOP shelf
+        // phase 2: store the full pallet on the TOP shelf.
+        // v25: the turn off the row happens at X -53.70, not
+        // -54.60: carrying the pallet west along the row and
+        // turning at -54.60 centred it at (-55.99, row) — almost
+        // exactly on the blue wall column (Phong_5073A0, X
+        // -56.03..-55.92, Z -3.62..-3.52, full height) — Rodrigo
+        // (Dec 10): "o pallet esta batendo na parede. Entra
+        // dentro da coluna azul da parede." At -53.70 the
+        // westward pallet's west edge stops at -55.82, clearing
+        // the column by ~0.10, and the turn sweep stays clear.
         rot(Math.PI);
         rot(Math.PI * 1.5);
-        mv(-54.60, FORK_ROW_Z);
+        mv(-53.70, FORK_ROW_Z);
         rot(Math.PI * 2);
-        mv(-54.60, FORK_HOME.z);   // south into the lane, in reverse (pallet trailing)
+        mv(-53.70, FORK_HOME.z);   // south into the lane, in reverse (pallet trailing)
         rot(Math.PI * 1.5);
         mv(SHELF_HOME.x, FORK_HOME.z);
         liftTo(TOP_IN_Y);          // rise to the top slot facing west, in the open lane

@@ -1288,6 +1288,12 @@
       var SHUTTLE_BOX = { minX: -46.05, maxX: -45.00, minY: -0.01, maxY: 0.50, minZ: -4.50, maxZ: -2.70 };
       var LOAD_BOX = { minX: -46.25, maxX: -44.85, minY: 0.40, maxY: 1.32, minZ: -4.50, maxZ: -3.00 };
       var BACK_LOAD_BOX = { minX: -49.20, maxX: -47.65, minY: 0.00, maxY: 1.32, minZ: -4.50, maxZ: -2.85 };
+      // the cell pallet's SUPPORT (Rodrigo: "o palete e o suporte do
+      // pallet sao movidos") — the dark-green frame on legs under
+      // the cell pallet travels with it; the AGV slides between its
+      // legs and lifts the whole stillage. The back pallet has no
+      // support of its own: at the cell it rests on the AGV itself.
+      var SUPPORT_BOX = { minX: -46.25, maxX: -44.85, minY: -0.01, maxY: 0.52, minZ: -4.50, maxZ: -2.85 };
       var WEST_AGV_BOX = { minX: -54.50, maxX: -53.20, minY: -0.01, maxY: 0.50, minZ: -3.75, maxZ: -1.80 };
       var LOAD_PANEL_MAT = "Tinted glass_Reflective_000000D3_clearcoat";
       function isShuttleAgvMat(name) {
@@ -3208,11 +3214,14 @@
       /* ================= build the pallet shuttle =================
          The shuttle AGV rebuilt as one rigid group on its authored
          centre; the two exchange pallets as load groups on their
-         own authored centres (the cell one on its stand, the back
-         one on the floor), each with its authored panels as a
-         subgroup. A load's heights: standY/floorY are its group Y
-         when resting on the stand / on the floor, carryY when
-         riding on the AGV. */
+         own authored centres (the cell one standing on its own
+         support legs, the back one on the floor), each with its
+         authored panels as a subgroup. A load's heights:
+         standY/floorY are its group Y when resting at the cell /
+         on the floor at the back, carryY when riding on the AGV.
+         The cell load's support travels with it, so it rests at
+         Y 0 everywhere; the back load has no support — at the cell
+         it rests on the AGV itself (standY +0.45). */
       var SHUTTLE_HOME = { x: -45.54, z: -3.60 };
       var LOAD_HOME = { x: -45.55, z: -3.655 };
       var BACK_HOME = { x: -48.43, z: -3.655 };
@@ -3268,11 +3277,16 @@
           loadGroup2.position.set(BACK_HOME.x, 0, BACK_HOME.z);
           loadGroup2.add(fillGroup(backBaseTrisIn, BACK_HOME.x, BACK_HOME.z));
           loadPanelsGroup2 = fillGroup(backPanelTrisIn, BACK_HOME.x, BACK_HOME.z);
+          // Rodrigo (Dec 9, 2026): the back pallet waits with EMPTY
+          // boxes, ready for the exchange — its authored panels are
+          // never shown, so the arm can fill its boxes as soon as
+          // the pallet reaches the cell
+          loadPanelsGroup2.visible = false;
           loadGroup2.add(loadPanelsGroup2);
           scene.add(loadGroup2);
         }
         shuttleLoads = [
-          { group: loadGroup, panels: loadPanelsGroup, y: 0, standY: 0, floorY: -0.45, carryY: 0.07, spot: "cell", riding: [] },
+          { group: loadGroup, panels: loadPanelsGroup, y: 0, standY: 0, floorY: 0, carryY: 0.07, spot: "cell", riding: [] },
           { group: loadGroup2, panels: loadPanelsGroup2, y: 0, standY: 0.45, floorY: 0, carryY: 0.50, spot: "backA", riding: [] }
         ];
         shuttleAnim = { mode: "idle", legs: [], leg: null, x: SHUTTLE_HOME.x, z: SHUTTLE_HOME.z, yaw: 0 };
@@ -3290,9 +3304,9 @@
       // one, the dropped pallet is cleared: its authored panels
       // stay at the back (subgroup hidden — it waits there empty
       // for the next cycle) and the panels the arm placed rejoin
-      // the oval loop through the parts' own drop-in path. The
-      // waiting pallet's authored panels are cleared too, so it
-      // always travels to the arm with empty bins.
+      // the oval loop through the parts' own drop-in path. (The
+      // back pallet's own authored panels are never shown — it
+      // waits with empty boxes; see buildShuttle.)
       function shuttleClearLoads(outLoad, inLoad) {
         if (outLoad.panels) outLoad.panels.visible = false;
         if (inLoad.panels) inLoad.panels.visible = false;
@@ -5452,6 +5466,15 @@
                       loadPanelTris.push({ mat: name, p: pp3, n: pn3, u: pu3 });
                       continue;
                     }
+                    // the cell pallet's support frame rides with it
+                    if ((name.indexOf("Reflective_414F36") === 0 || name.indexOf("Reflective_E6E6E6") === 0) &&
+                        triCentroidInBox(g.pos, t, SUPPORT_BOX)) {
+                      var sp3 = [], sn3 = [], su3 = [];
+                      for (var a9 = 0; a9 < 9; a9++) { sp3.push(g.pos[t * 9 + a9]); sn3.push(g.nor[t * 9 + a9]); }
+                      for (var a6 = 0; a6 < 6; a6++) su3.push(g.uv[t * 6 + a6]);
+                      loadBaseTris.push({ mat: name, p: sp3, n: sn3, u: su3 });
+                      continue;
+                    }
                     // the back station's pallet — the exchange
                     // partner — leaves the static scene the same way
                     if ((name.indexOf("Standard_FFB805") === 0 || name.indexOf("Standard_FFFFFF_7202") === 0) &&
@@ -5603,6 +5626,7 @@
                     if (isShuttleAgvMat(name) && triCentroidInBox(pos, i / 9, SHUTTLE_BOX)) continue;
                     if ((name.indexOf("Standard_FFB805") === 0 || name.indexOf("Standard_FFFFFF_7202") === 0 || name === LOAD_PANEL_MAT) && triCentroidInBox(pos, i / 9, LOAD_BOX)) continue;
                     if ((name.indexOf("Standard_FFB805") === 0 || name.indexOf("Standard_FFFFFF_7202") === 0 || name === LOAD_PANEL_MAT) && triCentroidInBox(pos, i / 9, BACK_LOAD_BOX)) continue;
+                    if ((name.indexOf("Reflective_414F36") === 0 || name.indexOf("Reflective_E6E6E6") === 0) && triCentroidInBox(pos, i / 9, SUPPORT_BOX)) continue;
                     if (name === "Standard_B38466" && triInBox(pos, i / 9, HOOK_PART_BOX)) continue;
                     // the belt's loose parts now flow and can be
                     // carried off — no lingering colliders for them

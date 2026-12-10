@@ -1306,6 +1306,11 @@
       // (white slatted top on dark-green legs — the pallet in Rodrigo's
       // Dec 10 photo); he asked for it out of the scene
       var RACK_STAND_BOX = { minX: -54.60, maxX: -53.05, minY: 0.03, maxY: 0.55, minZ: -5.15, maxZ: -3.35 };
+      // the box-on-pallet stored inside the far-west racks (yellow
+      // boxes on a white pallet, on the 0.78 shelf) leaves the scene:
+      // the forklift's shelf slot takes a replica of the cell set's
+      // pallet instead (Rodrigo, Dec 10)
+      var RACK_STORE_BOX = { minX: -58.15, maxX: -56.45, minY: 0.75, maxY: 1.50, minZ: -6.10, maxZ: -4.65 };
       var LOAD_PANEL_MAT = "Tinted glass_Reflective_000000D3_clearcoat";
       function isShuttleAgvMat(name) {
         // veh_ only: the dark-green Reflective geometry under the
@@ -3226,10 +3231,10 @@
           agvGroup.add(new THREE.Mesh(geo, info.mat));
         });
         scene.add(agvGroup);
-        // Rodrigo (Dec 9, 2026): "You can stop the movement of
-        // the other AGV" — this AGV stays parked at its authored
-        // spot; its animation is never started (agvAnim stays
-        // null, so updateAgv leaves the group at home).
+        // This AGV was parked through v19 (Rodrigo, Dec 9: "You
+        // can stop the movement of the other AGV"). From v20 it
+        // works again — as the rack forklift (Rodrigo, Dec 10):
+        // updateAgv stays unused; updateForklift drives the group.
       }
 
       /* ================= build the pallet shuttle =================
@@ -3251,6 +3256,21 @@
         backA: { ax: -48.42, az: -3.60 },
         backB: { ax: -49.84, az: -3.60 }
       };
+      // ===== the second movement: the rack forklift (v20) =====
+      // Rodrigo (Dec 10, 2026): the pieces now STAY in the boxes
+      // when the shuttle swaps the sets — no return to the belt.
+      // The AGV parked by the racks (buildAgv's group) works as a
+      // forklift: once the shuttle leaves a full set at the back,
+      // it stores that set's pallet on the rack shelf and brings
+      // the shelf's pallet back — emptied while stored — onto the
+      // waiting cart. The shelf holds a pallet + two boxes exactly
+      // like the cell set's (no cart; the cart stays at the back).
+      var SHELF_HOME = { x: -57.31, z: -5.35 };
+      var STAGE_SPOT = { x: -53.84, z: -5.45 };
+      var FORK_ROW_Z = -3.655;
+      var forkAnim = null;
+      var shelfPallet = null;
+      var stagedPallet = null;
       var shuttleLoads = [];
       function buildShuttle(agvTrisIn, baseTris, panelTris, backBaseTrisIn, backPanelTrisIn, mats) {
         function fillGroup(tris, cx, cz) {
@@ -3284,35 +3304,58 @@
           shuttleGroup.position.set(SHUTTLE_HOME.x, 0, SHUTTLE_HOME.z);
           scene.add(shuttleGroup);
         }
-        if (baseTris.length || panelTris.length) {
-          loadGroup = new THREE.Group();
-          loadGroup.position.set(LOAD_HOME.x, 0, LOAD_HOME.z);
-          loadGroup.add(fillGroup(baseTris, LOAD_HOME.x, LOAD_HOME.z));
-          loadPanelsGroup = fillGroup(panelTris, LOAD_HOME.x, LOAD_HOME.z);
-          loadGroup.add(loadPanelsGroup);
-          scene.add(loadGroup);
+        // each set is built in two subgroups: the CART (the legged
+        // support — the Reflective tris of the base pool) and the
+        // PALLET (pallet + bins, the authored panels a child of
+        // it). The shuttle always moves cart + pallet together;
+        // the forklift moves pallets between carts and the shelf,
+        // so the pallet subgroup is detachable.
+        var cartTris = [], palTris = [];
+        for (var ci = 0; ci < baseTris.length; ci++) {
+          var cnm = baseTris[ci].mat;
+          if (cnm.indexOf("Reflective_414F36") === 0 || cnm.indexOf("Reflective_E6E6E6") === 0) cartTris.push(baseTris[ci]);
+          else palTris.push(baseTris[ci]);
         }
-        // the waiting set at the back: a replica of the cell set,
-        // built from the same triangles (same cart, pallet and
-        // boxes), standing on its own legs at the back station with
-        // its boxes empty (its panels subgroup is never shown). The
-        // authored back pallet — different bins, no cart — is not
-        // built at all; its triangles were diverted out of the
-        // static scene and end here.
+        var setA = null, setB = null;
+        function makeSet(home, panelsVisible) {
+          var grp = new THREE.Group();
+          grp.position.set(home.x, 0, home.z);
+          grp.add(fillGroup(cartTris, LOAD_HOME.x, LOAD_HOME.z));
+          var palG = new THREE.Group();
+          palG.add(fillGroup(palTris, LOAD_HOME.x, LOAD_HOME.z));
+          var panG = fillGroup(panelTris, LOAD_HOME.x, LOAD_HOME.z);
+          panG.visible = panelsVisible;
+          palG.add(panG);
+          grp.add(palG);
+          scene.add(grp);
+          return { group: grp, pallet: { group: palG, panels: panG, riding: [], full: false } };
+        }
         if (baseTris.length || panelTris.length) {
-          loadGroup2 = new THREE.Group();
-          loadGroup2.position.set(BACK_HOME.x, 0, BACK_HOME.z);
-          loadGroup2.add(fillGroup(baseTris, LOAD_HOME.x, LOAD_HOME.z));
-          loadPanelsGroup2 = fillGroup(panelTris, LOAD_HOME.x, LOAD_HOME.z);
-          loadPanelsGroup2.visible = false;
-          loadGroup2.add(loadPanelsGroup2);
-          scene.add(loadGroup2);
+          setA = makeSet(LOAD_HOME, true);
+          loadGroup = setA.group; loadPanelsGroup = setA.pallet.panels;
+          setB = makeSet(BACK_HOME, false);
+          loadGroup2 = setB.group; loadPanelsGroup2 = setB.pallet.panels;
         }
         shuttleLoads = [
-          { group: loadGroup, panels: loadPanelsGroup, y: 0, standY: 0, floorY: 0, carryY: 0.07, spot: "cell", riding: [] },
-          { group: loadGroup2, panels: loadPanelsGroup2, y: 0, standY: 0, floorY: 0, carryY: 0.07, spot: "backA", riding: [] }
+          { group: loadGroup, pallet: setA ? setA.pallet : null, panels: loadPanelsGroup, y: 0, standY: 0, floorY: 0, carryY: 0.07, spot: "cell", riding: [] },
+          { group: loadGroup2, pallet: setB ? setB.pallet : null, panels: loadPanelsGroup2, y: 0, standY: 0, floorY: 0, carryY: 0.07, spot: "backA", riding: [] }
         ];
         shuttleAnim = { mode: "idle", legs: [], leg: null, x: SHUTTLE_HOME.x, z: SHUTTLE_HOME.z, yaw: 0 };
+        // the shelf pallet: a third pallet (pallet + two boxes, no
+        // cart), stored in the rack slot with its boxes empty — it
+        // replaces the authored box-on-pallet that stood there
+        if (palTris.length || panelTris.length) {
+          var shelfPalG = new THREE.Group();
+          shelfPalG.add(fillGroup(palTris, LOAD_HOME.x, LOAD_HOME.z));
+          var shelfPanG = fillGroup(panelTris, LOAD_HOME.x, LOAD_HOME.z);
+          shelfPanG.visible = false;
+          shelfPalG.add(shelfPanG);
+          shelfPalG.position.set(SHELF_HOME.x, 0.34, SHELF_HOME.z);
+          shelfPalG.rotation.y = Math.PI / 2;
+          scene.add(shelfPalG);
+          shelfPallet = { group: shelfPalG, panels: shelfPanG, riding: [], full: false };
+        }
+        forkAnim = { mode: "idle", legs: [], leg: null, x: AGV_HOME.x, z: AGV_HOME.z, yaw: 0, carry: null, carryY: 0, carryRotOff: 0 };
       }
       // the carried load rides on the AGV: its centre keeps the
       // authored offset from the AGV's centre, turning with it
@@ -3355,25 +3398,26 @@
         var outLoad = null, inLoad = null;
         for (var i = 0; i < shuttleLoads.length; i++) {
           if (shuttleLoads[i].spot === "cell") outLoad = shuttleLoads[i];
-          else inLoad = shuttleLoads[i];
+          else if (shuttleLoads[i].pallet) inLoad = shuttleLoads[i];
         }
-        if (!outLoad || !inLoad || !outLoad.group || !inLoad.group) { A.mode = "idle"; return; }
+        if (!outLoad || !inLoad || !outLoad.group || !inLoad.group || !outLoad.pallet) { A.mode = "idle"; return; }
         var freeSpot = inLoad.spot === "backA" ? "backB" : "backA";
         var FS = SHUTTLE_SPOTS[freeSpot], WS = SHUTTLE_SPOTS[inLoad.spot], CS = SHUTTLE_SPOTS.cell;
         A.mode = "run";
         crateDocked = false;
-        outLoad.riding = [];
+        outLoad.pallet.riding = [];
         for (var j = 0; j < ARM_SLOTS.length; j++) {
           var s = ARM_SLOTS[j];
           if (s.part) {
             var p = s.part;
             s.part = null;
             p.slot = null;
-            outLoad.group.attach(p.group);
+            outLoad.pallet.group.attach(p.group);
             p.state = "riding";
-            outLoad.riding.push(p);
+            outLoad.pallet.riding.push(p);
           }
         }
+        outLoad.pallet.full = true;
         var W = Math.PI / 2;
         function laneDur(x0, x1) {
           var d = Math.abs(x1 - x0) / 0.95;
@@ -3387,7 +3431,7 @@
           { kind: "rotate", dur: 1.6, fy: W, ty: 0, carry: outLoad },
           { kind: "move", dur: 2.7, fx: FS.ax, fz: SHUTTLE_LANE_Z, tx: FS.ax, tz: FS.az, carry: outLoad },
           { kind: "drop", dur: 2.4, load: outLoad, fz: FS.az, tz: SHUTTLE_LANE_Z, fy: outLoad.carryY, ty: outLoad.floorY },
-          { kind: "move", dur: laneDur(FS.ax, WS.ax), fx: FS.ax, fz: SHUTTLE_LANE_Z, tx: WS.ax, tz: SHUTTLE_LANE_Z, carry: null, onStart: function () { shuttleClearLoads(outLoad, inLoad); } },
+          { kind: "move", dur: laneDur(FS.ax, WS.ax), fx: FS.ax, fz: SHUTTLE_LANE_Z, tx: WS.ax, tz: SHUTTLE_LANE_Z, carry: null },
           { kind: "pickup", dur: 2.4, load: inLoad, fz: SHUTTLE_LANE_Z, tz: WS.az, fy: inLoad.y, ty: inLoad.carryY },
           { kind: "move", dur: 2.7, fx: WS.ax, fz: WS.az, tx: WS.ax, tz: SHUTTLE_LANE_Z, carry: inLoad },
           { kind: "rotate", dur: 1.6, fy: 0, ty: W, carry: inLoad },
@@ -3410,7 +3454,7 @@
         var A = shuttleAnim;
         if (!A || !shuttleGroup || shuttleLoads.length < 2 || !shuttleLoads[0].group || !shuttleLoads[1].group) return;
         if (A.mode === "idle") {
-          if (crateDocked && armAnims.length && armAnims[0] && !armAnims[0].holding &&
+          if (crateDocked && (!forkAnim || forkAnim.mode === "idle") && armAnims.length && armAnims[0] && !armAnims[0].holding &&
               armBoxedCount() >= ARM_SLOTS.length) shuttleStart();
           return;
         }
@@ -3454,6 +3498,191 @@
         }
         if (k >= 1) {
           if (L.dock) crateDocked = true;
+          A.leg = null;
+        }
+      }
+
+      /* ================= the rack forklift works =================
+         The second movement (Rodrigo, Dec 10, 2026): a leg machine
+         like the shuttle's, driving buildAgv's group. It carries a
+         PALLET subgroup (scene-attached while carried), centred on
+         the vehicle, the pallet's bottom at A.carryY. Legs: move /
+         rotate (the pallet follows), lift (pallet height only),
+         slide (the vehicle moves while the pallet stays put
+         horizontally — the pickup/drop read — or follows into the
+         rack, when the leg says so). One cycle, triggered once the
+         shuttle has left a full set at the back: stage the shelf's
+         pallet on the buffer spot, store the full pallet on the
+         shelf, then set the staged (now empty) pallet onto the
+         waiting cart and go home. */
+      function forkFollow() {
+        var A = forkAnim;
+        if (!A || !A.carry) return;
+        A.carry.group.position.set(A.x, A.carryY - 0.46, A.z);
+        A.carry.group.rotation.y = A.yaw + A.carryRotOff;
+      }
+      function forkClearPallet(P) {
+        // a pallet lifted back out of the shelf comes back empty:
+        // the parts placed in it rejoin the oval loop through the
+        // parts' own drop-in path, and its authored panels hide
+        if (!P) return;
+        if (P.panels) P.panels.visible = false;
+        for (var i = 0; i < P.riding.length; i++) {
+          var p = P.riding[i];
+          scene.attach(p.group);
+          var s0 = (armPickS >= 0 ? armPickS : 0) - 1.3 - i * 0.65;
+          var tot = ovalPath ? ovalPath.total : 1;
+          var sw = ((s0 % tot) + tot) % tot;
+          var pt = ovalPathPoint(sw);
+          p.group.position.set(pt.x, p.restY + 0.35, pt.z);
+          p.group.rotation.set(0, Math.atan2(pt.tx, pt.tz) + p.yawOff, 0);
+          p.afterFall = "loop";
+          p.landS = sw;
+          p.fallTargetY = p.restY;
+          p.vy = 0;
+          p.state = "fall";
+        }
+        P.riding = [];
+        P.full = false;
+      }
+      function forkStart(S) {
+        var A = forkAnim;
+        var SP = shelfPallet;
+        var FP = S.pallet;
+        var PARK = { x: S.group.position.x, z: S.group.position.z };
+        var W = Math.PI / 2;
+        function dur(x0, z0, x1, z1) {
+          var d = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)) / 0.95;
+          return Math.max(1.2, Math.min(14, d));
+        }
+        var legs = [];
+        var cx = A.x, cz = A.z, cyaw = A.yaw;
+        function mv(tx, tz) {
+          legs.push({ kind: "move", dur: dur(cx, cz, tx, tz), fx: cx, fz: cz, tx: tx, tz: tz });
+          cx = tx; cz = tz;
+        }
+        function rot(ty) {
+          legs.push({ kind: "rotate", dur: 1.6, fy: cyaw, ty: ty });
+          cyaw = ty;
+        }
+        function liftTo(fy, ty) {
+          legs.push({ kind: "lift", dur: 1.4, fy: fy, ty: ty });
+        }
+        function slide(tx, tz, fy, ty, loadP, follow, onStart, onEnd) {
+          legs.push({ kind: "slide", dur: Math.max(1.8, dur(cx, cz, tx, tz)), fx: cx, fz: cz, tx: tx, tz: tz, fy: fy, ty: ty, load: loadP, follow: !!follow, onStart: onStart, onEnd: onEnd });
+          cx = tx; cz = tz;
+        }
+        // phase 1: fetch the shelf pallet and stage it on the buffer spot
+        rot(W);
+        mv(AGV_HOME.x, FORK_ROW_Z);
+        rot(Math.PI);
+        mv(SHELF_HOME.x, FORK_ROW_Z);
+        rot(W);
+        slide(SHELF_HOME.x, SHELF_HOME.z, 0.80, 0.87, SP, false, function () {
+          forkClearPallet(SP);
+          scene.attach(SP.group);
+          A.carry = SP; A.carryY = 0.80; A.carryRotOff = SP.group.rotation.y - A.yaw;
+          shelfPallet = null;
+        }, null);
+        mv(SHELF_HOME.x, FORK_ROW_Z);
+        liftTo(0.87, 0.53);
+        rot(0);
+        mv(STAGE_SPOT.x, FORK_ROW_Z);
+        rot(W);
+        mv(STAGE_SPOT.x, STAGE_SPOT.z);
+        slide(STAGE_SPOT.x, FORK_ROW_Z, 0.53, 0.00, SP, false, null, function () {
+          stagedPallet = SP; A.carry = null;
+        });
+        // phase 2: fetch the full pallet at the back and store it on the shelf
+        rot(0);
+        mv(PARK.x - 0.55, FORK_ROW_Z);
+        slide(PARK.x, PARK.z, 0.46, 0.53, FP, false, function () {
+          scene.attach(FP.group);
+          A.carry = FP; A.carryY = 0.46; A.carryRotOff = FP.group.rotation.y - A.yaw;
+          S.pallet = null;
+        }, null);
+        mv(SHELF_HOME.x, FORK_ROW_Z);
+        rot(W);
+        slide(SHELF_HOME.x, SHELF_HOME.z, 0.53, 0.87, FP, true, null, null);
+        slide(SHELF_HOME.x, FORK_ROW_Z, 0.87, 0.80, FP, false, null, function () {
+          shelfPallet = FP; A.carry = null;
+        });
+        // phase 3: bring the staged (now empty) pallet onto the waiting cart
+        rot(0);
+        mv(STAGE_SPOT.x, FORK_ROW_Z);
+        rot(W);
+        slide(STAGE_SPOT.x, STAGE_SPOT.z, 0.00, 0.53, SP, false, function () {
+          A.carry = SP; A.carryY = 0.00; A.carryRotOff = SP.group.rotation.y - A.yaw;
+          stagedPallet = null;
+        }, null);
+        mv(STAGE_SPOT.x, FORK_ROW_Z);
+        rot(0);
+        mv(PARK.x, PARK.z);
+        slide(PARK.x - 0.55, FORK_ROW_Z, 0.53, 0.46, SP, false, null, function () {
+          S.group.attach(SP.group);
+          SP.group.position.set(0, 0, 0);
+          SP.group.rotation.set(0, 0, 0);
+          S.pallet = SP; SP.full = false; A.carry = null;
+        });
+        // phase 4: back home
+        mv(AGV_HOME.x, FORK_ROW_Z);
+        rot(-W);
+        mv(AGV_HOME.x, AGV_HOME.z);
+        rot(0);
+        A.mode = "run";
+        A.legs = legs;
+        A.leg = null;
+      }
+      function updateForklift(dt) {
+        var A = forkAnim;
+        if (!A || !agvGroup) return;
+        if (A.mode === "idle") {
+          if (shuttleAnim && shuttleAnim.mode === "idle" && crateDocked && shelfPallet && !stagedPallet) {
+            for (var i = 0; i < shuttleLoads.length; i++) {
+              var S = shuttleLoads[i];
+              if ((S.spot === "backA" || S.spot === "backB") && S.pallet && S.pallet.full) { forkStart(S); break; }
+            }
+          }
+          return;
+        }
+        if (!A.leg) {
+          A.leg = A.legs.shift();
+          if (!A.leg) { A.mode = "idle"; return; }
+          A.leg.t = 0;
+          if (A.leg.onStart) A.leg.onStart();
+          if (A.leg.kind === "slide" && A.leg.load) {
+            A.leg.loadX = A.leg.load.group.position.x;
+            A.leg.loadZ = A.leg.load.group.position.z;
+          }
+        }
+        var L = A.leg;
+        L.t += dt;
+        var k = Math.min(1, L.t / L.dur);
+        var e = k * k * k * (k * (k * 6 - 15) + 10);
+        if (L.kind === "move") {
+          A.x = L.fx + (L.tx - L.fx) * e;
+          A.z = L.fz + (L.tz - L.fz) * e;
+          agvGroup.position.set(A.x, 0, A.z);
+          forkFollow();
+        } else if (L.kind === "rotate") {
+          A.yaw = L.fy + (L.ty - L.fy) * e;
+          agvGroup.rotation.y = A.yaw;
+          forkFollow();
+        } else if (L.kind === "lift") {
+          A.carryY = L.fy + (L.ty - L.fy) * e;
+          forkFollow();
+        } else if (L.kind === "slide") {
+          A.x = L.fx + (L.tx - L.fx) * e;
+          A.z = L.fz + (L.tz - L.fz) * e;
+          agvGroup.position.set(A.x, 0, A.z);
+          A.carryY = L.fy + (L.ty - L.fy) * e;
+          if (L.load) {
+            if (L.follow) forkFollow();
+            else L.load.group.position.set(L.loadX, A.carryY - 0.46, L.loadZ);
+          }
+        }
+        if (k >= 1) {
+          if (L.onEnd) L.onEnd();
           A.leg = null;
         }
       }
@@ -5461,6 +5690,7 @@
                     // drop spot is where it stood)
                     if (isShuttleAgvMat(name) && triCentroidInBox(g.pos, t, WEST_AGV_BOX)) continue;
                     if ((name.indexOf("Reflective_414F36") === 0 || name.indexOf("Reflective_E6E6E6") === 0) && triCentroidInBox(g.pos, t, RACK_STAND_BOX)) continue;
+                    if ((name.indexOf("Standard_FFB805") === 0 || name.indexOf("Standard_FFFFFF_7202") === 0) && triCentroidInBox(g.pos, t, RACK_STORE_BOX)) continue;
                     // the shuttle AGV under the north arm's pallet
                     // leaves the static scene and is rebuilt working
                     // in buildShuttle below
@@ -5663,6 +5893,7 @@
                     if ((name.indexOf("Standard_FFB805") === 0 || name.indexOf("Standard_FFFFFF_7202") === 0 || name === LOAD_PANEL_MAT) && triCentroidInBox(pos, i / 9, BACK_LOAD_BOX)) continue;
                     if ((name.indexOf("Reflective_414F36") === 0 || name.indexOf("Reflective_E6E6E6") === 0) && triCentroidInBox(pos, i / 9, SUPPORT_BOX)) continue;
                     if ((name.indexOf("Reflective_414F36") === 0 || name.indexOf("Reflective_E6E6E6") === 0) && triCentroidInBox(pos, i / 9, RACK_STAND_BOX)) continue;
+                    if ((name.indexOf("Standard_FFB805") === 0 || name.indexOf("Standard_FFFFFF_7202") === 0) && triCentroidInBox(pos, i / 9, RACK_STORE_BOX)) continue;
                     if (name === "Standard_B38466" && triInBox(pos, i / 9, HOOK_PART_BOX)) continue;
                     // the belt's loose parts now flow and can be
                     // carried off — no lingering colliders for them
@@ -5817,6 +6048,7 @@
           updateArms(dt);
           updateAgv(dt);
           updateShuttle(dt);
+          updateForklift(dt);
           updateHooks(dt);
           // the belt conveyor runs, its parts flow and can be
           // grabbed, and the cobot works its pick-and-place cycle;

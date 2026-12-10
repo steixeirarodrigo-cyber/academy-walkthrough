@@ -1393,6 +1393,8 @@
       var FORK_HOME = { x: -57.34, z: -6.82 };
       var forkGroup = null;
       var forkBlades = null;   // v24: the fork blades subgroup — it rises with the lift
+      var agvSpot = null;      // v29: the shuttle AGV's blue spot-light (floor pool + lamp)
+      var forkSpot = null;     // v29: the forklift's blue spot-light (floor pool + lamp)
 
       /* ================= the belt conveyor station ===================
          The short belt conveyor by the Training Center (the eq_
@@ -3285,6 +3287,62 @@
         // movement belongs to the blue forklift, not the AGV).
       }
 
+      /* ============ v29: blue spot safety lights ============
+         Rodrigo (Dec 10, 2026): AGVs and forklifts normally carry
+         a blue light, lit while the vehicle is travelling, whose
+         focal point lands on the floor about a metre ahead of the
+         vehicle to show it is moving — "A luz esta no forklift ou
+         AGV. O seu ponto focal esta a frente." Each working
+         vehicle gets both halves of that: a small lamp fixture
+         mounted at its front (dark housing, blue lens) and a fake
+         light pool projected on the floor 1.0 m ahead of its
+         centre along its heading. Both are lit only while the
+         vehicle is TRANSLATING (a "move" leg of its own machine)
+         — never during lifts, in-place rotations or stands. The
+         parked AGV and the static storage vehicle get neither. */
+      var blueSpotTex = null;
+      function makeBlueSpot() {
+        if (!blueSpotTex) {
+          var bsc = document.createElement("canvas");
+          bsc.width = bsc.height = 128;
+          var bsg = bsc.getContext("2d");
+          var bsgr = bsg.createRadialGradient(64, 64, 2, 64, 64, 64);
+          bsgr.addColorStop(0, "rgba(80,160,255,0.92)");
+          bsgr.addColorStop(0.55, "rgba(50,120,255,0.45)");
+          bsgr.addColorStop(1, "rgba(40,100,255,0)");
+          bsg.fillStyle = bsgr;
+          bsg.fillRect(0, 0, 128, 128);
+          blueSpotTex = new THREE.CanvasTexture(bsc);
+        }
+        var pool = new THREE.Mesh(
+          new THREE.CircleGeometry(0.19, 24),
+          new THREE.MeshBasicMaterial({ map: blueSpotTex, transparent: true, depthWrite: false })
+        );
+        pool.rotation.x = -Math.PI / 2;
+        pool.position.y = 0.02;
+        pool.renderOrder = 4;
+        pool.visible = false;
+        scene.add(pool);
+        var lamp = new THREE.Group();
+        var housing = new THREE.Mesh(
+          new THREE.BoxGeometry(0.12, 0.055, 0.045),
+          new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.6, metalness: 0.3 })
+        );
+        lamp.add(housing);
+        var lensMat = new THREE.MeshStandardMaterial({ color: 0x0a1420, emissive: 0x2b7fff, emissiveIntensity: 0 });
+        var lens = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.038, 0.012), lensMat);
+        lens.position.z = 0.028;
+        lamp.add(lens);
+        return {
+          pool: pool, lamp: lamp, lensMat: lensMat,
+          set: function (on, x, z, yaw) {
+            this.pool.visible = !!on;
+            this.lensMat.emissiveIntensity = on ? 2.6 : 0;
+            if (on) this.pool.position.set(x + Math.sin(yaw) * 1.0, 0.02, z + Math.cos(yaw) * 1.0);
+          }
+        };
+      }
+
       function buildForklift(tris, mats) {
         if (!tris.length) return;
         // v24: the fork blades — the black horizontal bars of
@@ -3336,6 +3394,18 @@
         fill(bladeParts, forkBlades);
         forkGroup.add(forkBlades);
         scene.add(forkGroup);
+        // v29: the blue spot lamp sits in the mast's centre slot,
+        // between the two posts (local x -0.36..-0.24 and
+        // +0.22..+0.35) — the rising blades pass either side of it.
+        // It is RECESSED (front at local z 0.769, behind the mast
+        // face plane 0.78): a carried pallet rests flush against
+        // the mast face, so a lamp proud of the face would be
+        // dragged through the pallet's back edge on every lift
+        // (triangle-level probe: 41 intersections during the
+        // top-slot rise) — recessed, it clears at every height.
+        forkSpot = makeBlueSpot();
+        forkSpot.lamp.position.set(0, 2.30, 0.735);
+        forkGroup.add(forkSpot.lamp);
       }
 
       /* ================= build the pallet shuttle =================
@@ -3425,6 +3495,13 @@
           shuttleGroup = fillGroup(agvTrisIn, SHUTTLE_HOME.x, SHUTTLE_HOME.z);
           shuttleGroup.position.set(SHUTTLE_HOME.x, 0, SHUTTLE_HOME.z);
           scene.add(shuttleGroup);
+          // v29: the blue spot lamp on the AGV's front/top edge
+          // (nose at local z +0.81, top at 0.44 — the lamp stays
+          // below the top, so it never meets the set it slides
+          // under, and it peeks out ahead of the carried set)
+          agvSpot = makeBlueSpot();
+          agvSpot.lamp.position.set(0, 0.36, 0.79);
+          shuttleGroup.add(agvSpot.lamp);
         }
         // each set is built in two subgroups: the CART (the legged
         // support — the Reflective tris of the base pool) and the
@@ -3597,6 +3674,7 @@
         if (A.mode === "idle") {
           if (crateDocked && (!forkAnim || forkAnim.mode === "idle") && armAnims.length && armAnims[0] && !armAnims[0].holding &&
               armBoxedCount() >= ARM_SLOTS.length) shuttleStart();
+          if (agvSpot) agvSpot.set(false, A.x, A.z, A.yaw);
           return;
         }
         if (!A.leg) {
@@ -3641,6 +3719,9 @@
           if (L.dock) crateDocked = true;
           A.leg = null;
         }
+        // v29: the blue spot is lit only while the AGV is
+        // translating (a move leg) — never on lifts or turns
+        if (agvSpot) agvSpot.set(!!(A.leg && A.leg.kind === "move"), A.x, A.z, A.yaw);
       }
 
       /* ================= the rack forklift works =================
@@ -3682,6 +3763,23 @@
       // is measured against (forkBlades.y = forkY - groundY puts
       // the blade tops exactly at forkY)
       var BLADES_TOP0 = 0.95;
+      // v29 (Rodrigo, Dec 10, 2026): the forks engage UNDER THE
+      // PALLET'S TOP WOOD — "quando o Forklift pega o pallet ele
+      // pega proximo a madeira de baixo. Ele deve pegar perto da
+      // madeira de cima" + "Embaixo de madeira de cima." Measured
+      // on the Dec_10 pallet (pallet subgroup local heights):
+      // bottom 0.462, bottom boards' top 0.5025, TOP DECK
+      // UNDERSIDE 0.5815, pallet top 0.6475. So a carried pallet
+      // HANGS PALLET_HANG below the blade tops: blade top ==
+      // the deck's underside (A.carryY now names THAT height,
+      // not the pallet bottom), the stringers and bottom boards
+      // hang below the blades, and the 0.062-thick blades ride
+      // inside the 0.079 fork opening with ~0.017 to spare.
+      // Every blade height in forkStart is the old pallet-bottom
+      // height + PALLET_HANG, so the pallet itself flies exactly
+      // the v28 trajectory — only the forks ride higher, inside
+      // the pallet instead of under it.
+      var PALLET_HANG = 0.1195;   // 0.5815 - 0.462
       function forkFollow() {
         var A = forkAnim;
         if (!A) return;
@@ -3689,9 +3787,11 @@
         if (!A.carry) return;
         // the pallet rides on the forks, FORK_OFF ahead of the
         // vehicle's centre in its facing direction (the authored
-        // facing is +Z, so forward = (sin yaw, cos yaw)); its
-        // bottom rests on the blades at A.carryY
-        A.carry.group.position.set(A.x + Math.sin(A.yaw) * FORK_OFF, A.carryY - 0.46, A.z + Math.cos(A.yaw) * FORK_OFF);
+        // facing is +Z, so forward = (sin yaw, cos yaw)); the
+        // blades carry it by the TOP DECK — blade tops (A.carryY)
+        // touch the deck's underside, so the pallet group sits
+        // PALLET_HANG lower than the old bottom-on-blades pose
+        A.carry.group.position.set(A.x + Math.sin(A.yaw) * FORK_OFF, A.carryY - 0.46 - PALLET_HANG, A.z + Math.cos(A.yaw) * FORK_OFF);
         A.carry.group.rotation.y = A.yaw + A.carryRotOff;
       }
       function forkClearPallet(P) {
@@ -3742,6 +3842,15 @@
         var TRAVEL_Y = 0.60;            // carry height that clears the carts
         var TOP_IN_Y = TOP_Y + 0.06;    // approach height at the top slot
         var MID_IN_Y = MID_Y + 0.06;    // approach height at the middle slot
+        // v29: blade-top heights for the lift legs — the forks
+        // engage under the pallet's top deck, so every blade
+        // target is its pallet-bottom reference + PALLET_HANG
+        var CART_F = CART_Y + PALLET_HANG;
+        var TRAVEL_F = TRAVEL_Y + PALLET_HANG;
+        var TOP_F = TOP_Y + PALLET_HANG;
+        var TOP_IN_F = TOP_IN_Y + PALLET_HANG;
+        var MID_F = MID_Y + PALLET_HANG;
+        var MID_IN_F = MID_IN_Y + PALLET_HANG;
         var SLOT_Z_IN = SHELF_HOME.z - FORK_OFF;  // vehicle z with the
                                                   // pallet centred on the slot
         function dur(x0, z0, x1, z1) {
@@ -3764,7 +3873,10 @@
         }
         function attachNow(P, restY) {
           scene.attach(P.group);
-          A.carry = P; A.carryY = restY; A.forkY = restY; A.groundY = BLADES_TOP0;
+          // the blades are already inside the pallet's opening,
+          // their tops at the deck's underside (restY +
+          // PALLET_HANG); the pallet does not move at the attach
+          A.carry = P; A.carryY = restY + PALLET_HANG; A.forkY = restY + PALLET_HANG; A.groundY = BLADES_TOP0;
           A.carryRotOff = P.group.rotation.y - A.yaw;
         }
         // The forklift works from the lane between the two rack
@@ -3780,13 +3892,13 @@
         rot(0);
         mv(-54.60, FORK_ROW_Z);
         rot(W);
-        liftTo(CART_Y);            // forks alone: down to the cart pallet's underside
+        liftTo(CART_F);            // forks alone: into the cart pallet's opening, under its top deck
         mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z);
         mv(PARK.x - FORK_OFF, FORK_ROW_Z, null, function () {
           attachNow(FP, CART_Y);
           S.pallet = null;
         });
-        liftTo(TRAVEL_Y);
+        liftTo(TRAVEL_F);
         mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z);
         // phase 2: store the full pallet on the TOP shelf.
         // v25: the turn off the row happens at X -53.70, not
@@ -3817,22 +3929,31 @@
         mv(-53.70, FORK_HOME.z);   // south into the lane, in reverse (pallet trailing)
         rot(-Math.PI / 2);
         mv(SHELF_HOME.x, FORK_HOME.z);
-        liftTo(TOP_IN_Y);          // rise to the top slot facing west, in the open lane
+        liftTo(TOP_IN_F);          // rise to the top slot facing west, in the open lane
         rot(0);
         mv(SHELF_HOME.x, SLOT_Z_IN);
-        liftTo(TOP_Y);
+        liftTo(TOP_F);
         mv(SHELF_HOME.x, FORK_HOME.z, function () {
           topPallet = FP; A.carry = null;
         }, null);
-        // phase 3: pick the EMPTY pallet from the MIDDLE shelf
-        liftTo(MID_Y);             // forks alone: down to the middle pallet's underside
+        // phase 3: pick the EMPTY pallet from the MIDDLE shelf.
+        // v29 fix: at the lane position the blade tips reach
+        // 0.147 into the stored pallets' footprint, so descending
+        // straight to MID_F there would drag the tips through the
+        // top pallet's bottom boards and the middle pallet's deck
+        // end (triangle-level probe on the first v29 build: 164
+        // intersections, all on this one leg). Pull back 0.30
+        // first — a longer slide out of the top pallet's opening —
+        // descend in the clear, then drive in as before.
+        mv(SHELF_HOME.x, FORK_HOME.z - 0.30);
+        liftTo(MID_F);             // forks alone: into the middle pallet's opening, under its top deck
         mv(SHELF_HOME.x, SLOT_Z_IN, null, function () {
           attachNow(MP, MID_Y);
           midPallet = null;
         });
-        liftTo(MID_IN_Y);
+        liftTo(MID_IN_F);
         mv(SHELF_HOME.x, FORK_HOME.z);
-        liftTo(TRAVEL_Y);
+        liftTo(TRAVEL_F);
         // phase 4: deliver the empty pallet onto the waiting cart.
         // v26: the turn off the lane happens at X -55.00, not
         // -54.60: turning at -54.60 swung the carried pallet's
@@ -3849,7 +3970,7 @@
         rot(Math.PI / 2);
         mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z);
         mv(PARK.x - FORK_OFF, FORK_ROW_Z);
-        liftTo(CART_Y);
+        liftTo(CART_F);
         mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z, function () {
           S.group.attach(MP.group);
           MP.group.position.set(0, 0, 0);
@@ -3886,6 +4007,7 @@
               if ((S.spot === "backA" || S.spot === "backB") && S.pallet && S.pallet.full) { forkStart(S); break; }
             }
           }
+          if (forkSpot) forkSpot.set(false, A.x, A.z, A.yaw);
           return;
         }
         if (!A.leg) {
@@ -3923,7 +4045,7 @@
           A.carryY = L.fy + (L.ty - L.fy) * e;
           if (L.load) {
             if (L.follow) forkFollow();
-            else L.load.group.position.set(L.loadX, A.carryY - 0.46, L.loadZ);
+            else L.load.group.position.set(L.loadX, A.carryY - 0.46 - PALLET_HANG, L.loadZ);
           }
         }
         if (k >= 1) {
@@ -3931,6 +4053,9 @@
           if (L.kind === "rotate") A.yaw = Math.atan2(Math.sin(A.yaw), Math.cos(A.yaw));
           A.leg = null;
         }
+        // v29: the blue spot is lit only while the forklift is
+        // translating (a move leg) — never on lifts or turns
+        if (forkSpot) forkSpot.set(!!(A.leg && A.leg.kind === "move"), A.x, A.z, A.yaw);
       }
 
       /* ================= the humanoid's work loop ====================

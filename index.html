@@ -1693,26 +1693,34 @@
       function startOrbit() {
         setMode("orbit");
         if (orbit) {
-          // Rodrigo's top view (Dec 7): Overview opens on the whole
-          // lab seen from above, exactly as in his photo — the long
-          // axis horizontal and filling the frame, factory / Projects
-          // end to the left, Lobby / Showroom end to the right, the
-          // named rooms along the top (the south wall), the corridor
-          // below them and the open floor running off the bottom.
-          // The camera sits high due north of the lab (+Z) and
-          // tilted 35° down from vertical, which puts +X to the
-          // right and -Z up-screen; it aims at the room strip
-          // (Z ≈ 4) and its distance scales with the window's aspect
-          // so the strip's full width (X -66.8…25.0) fills the frame
-          // the same way on any screen. From here orbiting and
-          // zooming stay free, exactly as before.
-          var cx = -22.5, cz = 4;
-          var tilt = 35 * Math.PI / 180;
-          var r = 72 / camera.aspect;
-          if (r < 30) r = 30;
-          if (r > 165) r = 165;
-          orbit.target.set(cx, 0.5, cz);
-          camera.position.set(cx, 0.5 + r * Math.cos(tilt), cz + r * Math.sin(tilt));
+          // Rodrigo's very top view (Dec 10, 2026 — supersedes the
+          // Dec 7 tilted framing): Overview opens with the camera
+          // directly overhead, a true nadir view with no tilt,
+          // centred on the whole building footprint (X -66.8…25.0,
+          // Z -15.2…63.7; centre (-20.9, 24.3)) and oriented as
+          // before — factory / Storage end to the left, Lobby /
+          // Showroom end to the right, the room strip along the
+          // top, the open floor below it and the apron just
+          // outside the south wall at the bottom. The height fits
+          // the footprint on both axes: wide enough that the long
+          // axis fills the frame's width, tall enough that the
+          // full depth (rooms to south wall, plus a strip outside
+          // it) stays in frame; on a near-square screen the two
+          // fits coincide and the lab sits edge to edge, exactly
+          // as in his screenshot. OrbitControls' own polar clamp
+          // holds a hair of offset toward +Z, which is what pins
+          // the screen orientation (+X right, -Z up-screen) with
+          // the camera effectively straight down. From here
+          // orbiting and zooming stay free, exactly as before.
+          var cx = -20.9, cz = 24.3;
+          var tanH = Math.tan(34 * Math.PI / 180); // half the 68° fov
+          var hW = 48.4 / (tanH * camera.aspect);  // 91.8 m axis + margin across the width
+          var hH = 42.0 / tanH;                    // 78.9 m depth + apron along the height
+          var h = Math.max(hW, hH);
+          if (h < 30) h = 30;
+          if (h > 165) h = 165;
+          orbit.target.set(cx, 0, cz);
+          camera.position.set(cx, h, cz);
           orbit.update();
         }
       }
@@ -3536,9 +3544,13 @@
           { kind: "move", dur: laneDur(CS.ax, FS.ax), fx: CS.ax, fz: SHUTTLE_LANE_Z, tx: FS.ax, tz: SHUTTLE_LANE_Z, carry: outLoad },
           { kind: "rotate", dur: 1.6, fy: W, ty: 0, carry: outLoad },
           { kind: "move", dur: 2.7, fx: FS.ax, fz: SHUTTLE_LANE_Z, tx: FS.ax, tz: FS.az, carry: outLoad },
-          { kind: "drop", dur: 2.4, load: outLoad, fz: FS.az, tz: SHUTTLE_LANE_Z, fy: outLoad.carryY, ty: outLoad.floorY },
+          { kind: "lift", dur: 1.0, load: outLoad, fy: outLoad.carryY, ty: outLoad.floorY },
+          { kind: "move", dur: 2.2, fx: FS.ax, fz: FS.az, tx: FS.ax, tz: SHUTTLE_LANE_Z, carry: null },
+          { kind: "rotate", dur: 1.6, fy: 0, ty: W, carry: null },
           { kind: "move", dur: laneDur(FS.ax, WS.ax), fx: FS.ax, fz: SHUTTLE_LANE_Z, tx: WS.ax, tz: SHUTTLE_LANE_Z, carry: null },
-          { kind: "pickup", dur: 2.4, load: inLoad, fz: SHUTTLE_LANE_Z, tz: WS.az, fy: inLoad.y, ty: inLoad.carryY },
+          { kind: "rotate", dur: 1.6, fy: W, ty: 0, carry: null },
+          { kind: "move", dur: 2.2, fx: WS.ax, fz: SHUTTLE_LANE_Z, tx: WS.ax, tz: WS.az, carry: null },
+          { kind: "lift", dur: 1.0, load: inLoad, fy: inLoad.y, ty: inLoad.carryY },
           { kind: "move", dur: 2.7, fx: WS.ax, fz: WS.az, tx: WS.ax, tz: SHUTTLE_LANE_Z, carry: inLoad },
           { kind: "rotate", dur: 1.6, fy: 0, ty: W, carry: inLoad },
           { kind: "move", dur: laneDur(WS.ax, CS.ax), fx: WS.ax, fz: SHUTTLE_LANE_Z, tx: CS.ax, tz: SHUTTLE_LANE_Z, carry: inLoad },
@@ -3553,9 +3565,23 @@
       /* ================= the pallet shuttle works =================
          A leg machine like the arm's: each leg eases with
          smootherstep; the carried load follows the AGV on carry
-         legs and stays put on drop/pickup legs (the AGV retreats
-         from under it as it settles, and slides back under it as
-         it rises — the forklift read). Runs in every mode. */
+         legs. A set only ever rises or lowers on a pure lift
+         leg, with the AGV stopped and centred under it — the
+         AGV is what lifts and lowers the set (Rodrigo, Dec 10,
+         2026, v27: "quando o conjunto sobe e desce o AGV tem
+         que estar embaixo"). Setting a set down is a lift leg
+         (carryY -> floorY) and only then a separate retreat
+         move; picking one up is an approach move (the AGV
+         slides under the standing set) and only then a lift
+         leg. (Through v26 these were combined drop/pickup legs
+         that moved the AGV while the set was mid-air; those
+         leg kinds are no longer generated.) The AGV also
+         never strafes: every translation runs along its
+         heading (forward or reverse) and every change of
+         direction is a rotate in place — the transfer between
+         the two back spots included (rotate, drive the lane,
+         rotate back), because "o AGV nunca anda de lado"
+         (Rodrigo, Dec 10, 2026). Runs in every mode. */
       function updateShuttle(dt) {
         var A = shuttleAnim;
         if (!A || !shuttleGroup || shuttleLoads.length < 2 || !shuttleLoads[0].group || !shuttleLoads[1].group) return;

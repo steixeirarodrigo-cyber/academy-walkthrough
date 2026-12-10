@@ -3763,15 +3763,27 @@
         // dentro da coluna azul da parede." At -53.70 the
         // westward pallet's west edge stops at -55.82, clearing
         // the column by ~0.10, and the turn sweep stays clear.
-        rot(Math.PI);
-        rot(Math.PI * 1.5);
+        // v26: the two turns at the back park now go through
+        // NORTH (east -> north -> west), not through south: the
+        // oval conveyor loop sits south of the row (its north
+        // straight runs at Z -5.06, belt top 1.10) and the old
+        // southward sweep swung the carried pallet — and the
+        // forks under it — right onto the belt (probe on v25:
+        // the pallet ended up centred on the conveyor's north
+        // straight). Rodrigo (Dec 10): "Quando virar o pallet
+        // perto do conveyor, vire para o lado oposto do
+        // conveyor. Pois o garfo esta entrando no conveyor."
+        // Every later rot target in this run is shifted by
+        // -2*PI; each turn's sweep is unchanged.
+        rot(0);
+        rot(-Math.PI / 2);
         mv(-53.70, FORK_ROW_Z);
-        rot(Math.PI * 2);
+        rot(0);
         mv(-53.70, FORK_HOME.z);   // south into the lane, in reverse (pallet trailing)
-        rot(Math.PI * 1.5);
+        rot(-Math.PI / 2);
         mv(SHELF_HOME.x, FORK_HOME.z);
         liftTo(TOP_IN_Y);          // rise to the top slot facing west, in the open lane
-        rot(Math.PI * 2);
+        rot(0);
         mv(SHELF_HOME.x, SLOT_Z_IN);
         liftTo(TOP_Y);
         mv(SHELF_HOME.x, FORK_HOME.z, function () {
@@ -3786,12 +3798,20 @@
         liftTo(MID_IN_Y);
         mv(SHELF_HOME.x, FORK_HOME.z);
         liftTo(TRAVEL_Y);
-        // phase 4: deliver the empty pallet onto the waiting cart
-        rot(Math.PI * 2.5);
-        mv(-54.60, FORK_HOME.z);
-        rot(Math.PI * 2);
-        mv(-54.60, FORK_ROW_Z);
-        rot(Math.PI * 2.5);
+        // phase 4: deliver the empty pallet onto the waiting cart.
+        // v26: the turn off the lane happens at X -55.00, not
+        // -54.60: turning at -54.60 swung the carried pallet's
+        // corner to within 0.46 of the conveyor west cap's
+        // centreline — a graze of the cap frame (probe on the
+        // first v26 build: clearance -0.04 against the belt
+        // band). At -55.00 the sweep clears the cap by ~0.35
+        // and the north leg still clears the blue column's
+        // east face by ~0.19.
+        rot(Math.PI / 2);
+        mv(-55.00, FORK_HOME.z);
+        rot(0);
+        mv(-55.00, FORK_ROW_Z);
+        rot(Math.PI / 2);
         mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z);
         mv(PARK.x - FORK_OFF, FORK_ROW_Z);
         liftTo(CART_Y);
@@ -3802,14 +3822,21 @@
           S.pallet = MP; MP.full = false; A.carry = null;
         }, null);
         // phase 5: back into the rack lane, facing the shelf again
-        rot(Math.PI * 3);
-        rot(Math.PI * 3.5);
-        mv(-54.60, FORK_ROW_Z);
-        rot(Math.PI * 3);
-        mv(-54.60, FORK_HOME.z);
-        rot(Math.PI * 3.5);
+        // v26: the empty return at the park also turns through
+        // NORTH (forks only — the old southward sweep swung the
+        // bare forks onto the conveyor too), and the westward
+        // row leg now ends at -53.70 like phase 2's: at -54.60
+        // the forward forks reached X -56.33, through the blue
+        // wall column at X -56.03..-55.92 (probe on v25:
+        // blade-to-column distance 0 on that leg).
+        rot(0);
+        rot(-Math.PI / 2);
+        mv(-53.70, FORK_ROW_Z);
+        rot(-Math.PI);
+        mv(-53.70, FORK_HOME.z);
+        rot(-Math.PI / 2);
         mv(FORK_HOME.x, FORK_HOME.z);
-        rot(Math.PI * 4);
+        rot(0);
         A.mode = "run";
         A.legs = legs;
         A.leg = null;

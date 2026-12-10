@@ -561,9 +561,14 @@
       var renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
-      // Flat rendering: no tone curve at all — with every material unlit
-      // (below), the sRGB output pass shows the file's exact colors.
-      renderer.toneMapping = THREE.NoToneMapping;
+      // Lit rendering (Rodrigo, Dec 9, 2026 — "mais fotorealista"): ACES
+      // filmic tone curve + soft shadows. The model's materials are lit
+      // MeshStandardMaterial (see makeLitMaterial below); placed images,
+      // hands and markers stay unlit MeshBasicMaterial, full-bright.
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       // WebXR: enabled up front (harmless where unsupported); the Enter
       // VR buttons only appear when immersive-vr is actually offered.
@@ -846,12 +851,57 @@
       // soft ground far below the slab edges so the overview never shows a void
       var apron = new THREE.Mesh(
         new THREE.PlaneGeometry(500, 500),
-        new THREE.MeshBasicMaterial({ color: 0x9fb2c0, toneMapped: false })
+        new THREE.MeshStandardMaterial({ color: 0x9fb2c0, roughness: 1, metalness: 0 })
       );
       apron.rotation.x = -Math.PI / 2;
       apron.position.set(CENTER.x, -0.55, CENTER.z);
       apron.receiveShadow = true;
       scene.add(apron);
+
+      // ---- lighting for the lit materials (Dec 9, 2026) ---------------
+      // a soft sky/ground fill, one warm key light with shadows, and a
+      // small generated environment (bright ceiling strips) so metals
+      // and glossy paints pick up reflections
+      scene.add(new THREE.HemisphereLight(0xeaf2fb, 0x9a8b78, 0.5));
+      var keyLight = new THREE.DirectionalLight(0xfff2df, 1.35);
+      keyLight.position.set(CENTER.x + 30, 46, CENTER.z - 26);
+      keyLight.target.position.set(CENTER.x, 0, CENTER.z);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(2048, 2048);
+      keyLight.shadow.camera.left = -55;
+      keyLight.shadow.camera.right = 55;
+      keyLight.shadow.camera.top = 55;
+      keyLight.shadow.camera.bottom = -55;
+      keyLight.shadow.camera.near = 1;
+      keyLight.shadow.camera.far = 140;
+      keyLight.shadow.bias = -0.0002;
+      keyLight.shadow.normalBias = 0.05;
+      scene.add(keyLight);
+      scene.add(keyLight.target);
+      (function () {
+        var cv = document.createElement("canvas");
+        cv.width = 1024; cv.height = 512;
+        var cx = cv.getContext("2d");
+        var gr = cx.createLinearGradient(0, 0, 0, 512);
+        gr.addColorStop(0, "#f7fafd");
+        gr.addColorStop(0.45, "#cfdfec");
+        gr.addColorStop(0.62, "#9db2c6");
+        gr.addColorStop(0.66, "#7c8894");
+        gr.addColorStop(1, "#565b61");
+        cx.fillStyle = gr;
+        cx.fillRect(0, 0, 1024, 512);
+        cx.fillStyle = "rgba(255,255,255,0.95)";
+        for (var i = 0; i < 7; i++) cx.fillRect(60 + i * 140, 40, 84, 210);
+        cx.fillStyle = "rgba(255,255,255,0.55)";
+        for (var j = 0; j < 5; j++) cx.fillRect(120 + j * 190, 300, 110, 26);
+        var envTex = new THREE.CanvasTexture(cv);
+        envTex.mapping = THREE.EquirectangularReflectionMapping;
+        envTex.colorSpace = THREE.SRGBColorSpace;
+        var pmrem = new THREE.PMREMGenerator(renderer);
+        scene.environment = pmrem.fromEquirectangular(envTex).texture;
+        envTex.dispose();
+        pmrem.dispose();
+      })();
 
       /* ================= player state ================================ */
       var EYE = 1.7, RADIUS = 0.32;
@@ -4901,6 +4951,72 @@
             );
           });
 
+          // Lit materials (Rodrigo, Dec 9, 2026): the MTL's own hints —
+          // the _r<roughness>/_m<metalness> suffixes Gravity Sketch
+          // writes into material names, its Ns/Ks values, and plain
+          // name keywords — become real PBR roughness/metalness, so the
+          // lab shades and reflects like the real thing. Placed images
+          // (the Flat_ panels: logos, slides, wall photos) stay unlit
+          // MeshBasicMaterial at full brightness, exactly as authored;
+          // the one exception is the floor's Flat_ material, which is
+          // geometry, not an image panel, and lights like the rest.
+          function makeLitMaterial(name, def, kd, opacity, tex) {
+            var FLOOR_TEX = "7084fe91-2359-4d10-a3e7-e82735ecdce6.png";
+            if (name.indexOf("Flat_") === 0 && def.map !== FLOOR_TEX) {
+              return new THREE.MeshBasicMaterial({
+                color: new THREE.Color().setRGB(kd[0], kd[1], kd[2], THREE.SRGBColorSpace),
+                map: tex,
+                transparent: opacity < 0.999,
+                opacity: opacity,
+                depthWrite: opacity >= 0.999,
+                side: THREE.DoubleSide,
+                toneMapped: false
+              });
+            }
+            var lname = name.toLowerCase();
+            var rough = 0.8, metal = 0.05, envInt = 0.55;
+            var rm = name.match(/_r(\d+\.\d+)/), mm = name.match(/_m(\d+\.\d+)/);
+            if (rm) rough = parseFloat(rm[1]);
+            if (mm) metal = parseFloat(mm[1]);
+            if (lname.indexOf("spot_") === 0) {
+              if (lname.indexOf("yellow") >= 0) { rough = 0.38; metal = 0.25; }
+              else if (lname.indexOf("silver") >= 0) { rough = 0.3; metal = 0.9; }
+              else if (lname.indexOf("gray") >= 0) { rough = 0.4; metal = 0.6; }
+              else if (lname.indexOf("lens") >= 0) { rough = 0.1; metal = 0; envInt = 1.2; }
+              else if (lname.indexOf("red") >= 0) { rough = 0.4; metal = 0.2; }
+              else if (lname.indexOf("black") >= 0) { rough = 0.5; metal = 0.3; }
+              else { rough = 0.55; metal = 0.3; }
+            } else if (!rm) {
+              if (lname.indexOf("chrome") >= 0) { rough = 0.12; if (!mm) metal = 1.0; }
+              else if (lname.indexOf("steel") >= 0) { rough = 0.35; if (!mm) metal = 0.9; }
+              else if (lname.indexOf("glass") >= 0 || lname.indexOf("lens") >= 0 || lname.indexOf("window") >= 0) { rough = 0.08; if (!mm) metal = 0; envInt = 1.2; }
+              else if (lname.indexOf("reflective") >= 0) { rough = 0.25; if (!mm) metal = 0.6; }
+              else if (lname.indexOf("glossy") >= 0) { rough = 0.3; }
+              else if (lname.indexOf("rubber") >= 0 || lname.indexOf("tire") >= 0 || lname.indexOf("belt") >= 0) { rough = 0.95; if (!mm) metal = 0; }
+              else if (lname.indexOf("phong") >= 0) { rough = 0.85; }
+              else if (lname.indexOf("wood") >= 0 || lname.indexOf("leather") >= 0) { rough = 0.75; }
+              else if (lname.indexOf("fanuc") >= 0 || lname.indexOf("veh_") === 0 || lname.indexOf("eq_") === 0) { rough = 0.5; if (!mm) metal = 0.2; }
+              else if (def.ns >= 300) rough = 0.3;
+              else if (def.ns >= 100) rough = 0.6;
+            }
+            if (!mm && def.ks && def.ks[0] > 0.9 && def.ks[1] > 0.9 && def.ks[2] > 0.9 &&
+                lname.indexOf("glass") < 0 && lname.indexOf("lens") < 0) {
+              metal = Math.max(metal, 0.65);
+              rough = Math.min(rough, 0.35);
+            }
+            return new THREE.MeshStandardMaterial({
+              color: new THREE.Color().setRGB(kd[0], kd[1], kd[2], THREE.SRGBColorSpace),
+              map: tex,
+              transparent: opacity < 0.999,
+              opacity: opacity,
+              depthWrite: opacity >= 0.999,
+              side: THREE.DoubleSide,
+              roughness: rough,
+              metalness: metal,
+              envMapIntensity: envInt
+            });
+          }
+
           function finishBuild() {
             setProgress(0.96, "Building the scene…");
             setTimeout(function () {
@@ -4926,20 +5042,10 @@
                   var kd = def.kd || [1, 1, 1];
                   var opacity = (typeof def.d === "number" && !isNaN(def.d)) ? def.d : 1;
                   var tex = def.map && textures[def.map] ? textures[def.map] : null;
-                  // Flat and unlit, every material — the way Gravity
-                  // Sketch itself shows the sketch: MeshBasicMaterial at
-                  // the exact authored MTL color / texture, tone mapping
-                  // bypassed, so no face is shaded darker than another
-                  // and the deep blues stay exactly as authored.
-                  var mat = new THREE.MeshBasicMaterial({
-                    color: new THREE.Color().setRGB(kd[0], kd[1], kd[2], THREE.SRGBColorSpace),
-                    map: tex,
-                    transparent: opacity < 0.999,
-                    opacity: opacity,
-                    depthWrite: opacity >= 0.999,
-                    side: THREE.DoubleSide,
-                    toneMapped: false
-                  });
+                  // Lit materials (Dec 9, 2026): see makeLitMaterial —
+                  // real shading, reflections and shadows for the lab;
+                  // placed images stay unlit and full-bright.
+                  var mat = makeLitMaterial(name, def, kd, opacity, tex);
                   // The ground plane's gray floor texture is authored
                   // almost white (its average is about 85% white), so
                   // rendered unlit at full brightness it washes out to
@@ -5227,6 +5333,22 @@
                   geo.setAttribute("uv", new THREE.Float32BufferAttribute(slot.U, 2));
                   if (!info.normOk) geo.computeVertexNormals();
                   worldGroup.add(new THREE.Mesh(geo, info.mat));
+                });
+                // shadows: every lit mesh casts and receives; the
+                // building shell only receives, so the key light still
+                // reaches the interior as if through skylights
+                scene.traverse(function (o) {
+                  if (!o.isMesh) return;
+                  var ms = Array.isArray(o.material) ? o.material : [o.material];
+                  for (var k = 0; k < ms.length; k++) {
+                    if (ms[k] && ms[k].isMeshStandardMaterial) {
+                      o.castShadow = true;
+                      o.receiveShadow = true;
+                    }
+                  }
+                });
+                shellGroup.traverse(function (o) {
+                  if (o.isMesh) o.castShadow = false;
                 });
                 orbit = new THREE.OrbitControls(camera, renderer.domElement);
                 orbit.enableDamping = true;

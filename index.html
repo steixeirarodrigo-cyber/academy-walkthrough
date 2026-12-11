@@ -1331,6 +1331,23 @@
         var cz = (P[o + 2] + P[o + 5] + P[o + 8]) / 3;
         return cx >= B.minX && cx <= B.maxX && cy >= B.minY && cy <= B.maxY && cz >= B.minZ && cz <= B.maxZ;
       }
+      // v32 (Rodrigo): a piece cannot be taken out of or put into
+      // a box whose lid is on — the shuttle bins' flat yellow top
+      // covers (8 tris per bin, spanning the whole bin mouth at
+      // H ~1.08-1.11 with the normal straight up) never join the
+      // load pool, so both sets and the shelf pallet are built
+      // lidless. The bins' floors (up-facing at H ~0.64) and the
+      // white pallet (centroids <= 0.65) never match this test.
+      function isBinLidTri(P, t) {
+        var o = t * 9;
+        var cy = (P[o + 1] + P[o + 4] + P[o + 7]) / 3;
+        if (cy < 1.00) return false;
+        var ux = P[o + 3] - P[o], uy = P[o + 4] - P[o + 1], uz = P[o + 5] - P[o + 2];
+        var vx = P[o + 6] - P[o], vy = P[o + 7] - P[o + 1], vz = P[o + 8] - P[o + 2];
+        var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        var len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        return len > 0 && Math.abs(ny / len) > 0.9;
+      }
       var shuttleGroup = null, loadGroup = null, loadPanelsGroup = null;
       var loadGroup2 = null, loadPanelsGroup2 = null;
       var shuttleAnim = null;
@@ -4857,6 +4874,7 @@
           var pSlots = {};
           for (i = 0; i < palletPool.length; i++) {
             var ptr = palletPool[i];
+            if (isToteLidTri(ptr)) continue;   // v32: the totes are built lidless (see isToteLidTri)
             var pslot = pSlots[ptr.mat];
             if (!pslot) pslot = pSlots[ptr.mat] = { P: [], N: [], U: [] };
             for (j = 0; j < 9; j += 3) {
@@ -5118,12 +5136,30 @@
       // stacked pair) on a low dark stand in the station's own
       // style; when a slots array is given it is filled with the
       // tote's place slots (the yellow set)
+      // v32 (Rodrigo): the same no-lid rule at the belt station —
+      // the totes are built OPEN, so the sorted pieces can be seen
+      // inside and the loader can take pieces out of the source
+      // tote. A tote's lid is two parts, both measured in the
+      // pool's authored coords: the flat tote_lt slab resting on
+      // the rim (every tri starts at the slab's underside, H 0.41
+      // for the lower tote / 0.71 for the upper) and the tote
+      // box's own flat top face (H 0.42 / 0.72). The tote_lt
+      // sliver on the front face (H 0.30-0.35 / 0.60-0.65) is a
+      // handle, not a lid, and stays.
+      function isToteLidTri(tr) {
+        if (!tr.mat || tr.mat.indexOf("tote") !== 0) return false;
+        var mn = 1e9, mx = -1e9, j;
+        for (j = 1; j < 9; j += 3) { var y = tr.p[j]; if (y < mn) mn = y; if (y > mx) mx = y; }
+        if (tr.mat.indexOf("tote_lt") === 0) return (mn >= 0.40 && mn <= 0.47) || (mn >= 0.70 && mn <= 0.77);
+        return (mn >= 0.415 && mx <= 0.425) || (mn >= 0.715 && mx <= 0.725);
+      }
       var TOTE_STAND_TOP = 0.46;
       function buildToteStand(mats, C, slots) {
         var geos = {};
         for (var i = 0; i < palletPool.length; i++) {
           var tr = palletPool[i];
           if (!tr.mat || tr.mat.indexOf("tote") !== 0) continue;
+          if (isToteLidTri(tr)) continue;   // v32: built lidless (see isToteLidTri)
           var ok = true;
           for (var j = 1; j < 9; j += 3) if (tr.p[j] < 0.14 || tr.p[j] > 0.47) { ok = false; break; }
           if (!ok) continue;
@@ -6383,6 +6419,10 @@
                     // part of the load cleared at the back)
                     if ((name.indexOf("Standard_FFB805") === 0 || name.indexOf("Standard_FFFFFF_7202") === 0) &&
                         triCentroidInBox(g.pos, t, LOAD_BOX)) {
+                      // v32: the bins' lids (see isBinLidTri) leave
+                      // the scene entirely, like the rest of the
+                      // load — they are never built into a set
+                      if (name.indexOf("Standard_FFB805") === 0 && isBinLidTri(g.pos, t)) continue;
                       var lp3 = [], ln3 = [], lu3 = [];
                       for (var a9 = 0; a9 < 9; a9++) { lp3.push(g.pos[t * 9 + a9]); ln3.push(g.nor[t * 9 + a9]); }
                       for (var a6 = 0; a6 < 6; a6++) lu3.push(g.uv[t * 6 + a6]);

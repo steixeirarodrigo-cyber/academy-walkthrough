@@ -1433,6 +1433,19 @@
       var BELT_Z1 = 3.60;           // ... and leave / wrap from here
       var BELT_SPEED = 0.22;        // m/s
       var BELT_PICK_Z = 2.36;       // the cobot's pick point on the belt
+      // v31 (Rodrigo, Dec 11): the cell becomes a colour-sorting
+      // loop. The cobot above is the SORTER at the belt's end; a
+      // second cobot — the LOADER — stands at the belt's start
+      // (south end) and is the only way a piece ever gets onto the
+      // belt: it takes pieces one by one from a source tote of
+      // MIXED blue and yellow pieces beside it and sets each on
+      // the belt start. The sorter boxes blue pieces into the
+      // pallet totes (the blue set) and yellow pieces into a
+      // second tote on a stand beside it (the yellow set).
+      var LOADER_POS = { x: -8.94, y: 0.78, z: 0.60 };  // the loader cobot, belt's start
+      var BELT_PLACE_Z = 0.98;      // where the loader sets pieces down (= BELT_Z0)
+      var SRC_TOTE = { x: -8.36, z: 0.58 };   // the mixed source tote, beside the loader
+      var YEL_TOTE = { x: -8.50, z: 1.93 };   // the yellow set's tote, beside the sorter
       // the three part templates, as all-vertices-inside boxes
       var PART_BOX_BLUE = { minX: -9.62, maxX: -9.34, minY: 0.88, maxY: 1.05, minZ: 1.31, maxZ: 1.62 };
       var PART_BOX_AMBER = { minX: -9.60, maxX: -9.36, minY: 0.88, maxY: 1.02, minZ: 2.41, maxZ: 2.70 };
@@ -1560,6 +1573,10 @@
       var beltParts = [];           // every loose part instance in play
       var beltScrollTex = null;
       var toteSlots = [];           // place slots inside the new pallet's tote
+      var yellowSlots = [];         // v31: place slots in the yellow set's tote
+      var loaderAnim = null;        // v31: the loader cobot's cycle state
+      var loaderTipObj = null;      // v31: Object3D at the loader's gripper tip
+      var srcProps = [];            // v31: the mixed pieces waiting in the source tote
       var cobotAnim = null;         // the pick-and-place cycle state
       var cobotTipObj = null;       // Object3D at the gripper tip
 
@@ -4751,23 +4768,27 @@
         beltParts.push(inst);
         return inst;
       }
-      function nextToteSlot() {
-        for (var i = 0; i < toteSlots.length; i++) {
-          if (!toteSlots[i].taken) { toteSlots[i].taken = true; return toteSlots[i]; }
+      function nextSlotIn(slots) {
+        for (var i = 0; i < slots.length; i++) {
+          if (!slots[i].taken) { slots[i].taken = true; return slots[i]; }
         }
         return null;
       }
-      // the tote is full: it is swapped for an empty one (the boxed
-      // parts leave with it) and the slots start over
-      function clearTote() {
+      function nextToteSlot() { return nextSlotIn(toteSlots); }
+      function nextYellowSlot() { return nextSlotIn(yellowSlots); }
+      // a set is full: it is swapped for an empty one (the boxed
+      // parts leave with it) and its slots start over
+      function clearSet(slots) {
+        var inSet = new Set(slots);
         for (var i = beltParts.length - 1; i >= 0; i--) {
-          if (beltParts[i].state === "boxed") {
+          if (beltParts[i].state === "boxed" && inSet.has(beltParts[i].slot)) {
             scene.remove(beltParts[i].group);
             beltParts.splice(i, 1);
           }
         }
-        for (var j = 0; j < toteSlots.length; j++) toteSlots[j].taken = false;
+        for (var j = 0; j < slots.length; j++) slots[j].taken = false;
       }
+      function clearTote() { clearSet(toteSlots); }
 
       function buildBeltStation(mats) {
         var i, j;
@@ -4827,17 +4848,9 @@
           scene.add(sheet);
         })();
 
-        // ---- the first parts: the two authored ones in place, --
-        // ---- the rest of the flow randomised around them --------
-        if (beltTemplates.length) {
-          spawnBeltPart(1.465, 0, 0, -0.01);            // the authored blue box
-          spawnBeltPart(2.555, 1, 0, -0.01);            // the authored amber box
-          var seedS = [1.05, 1.88, 2.98, 3.38];
-          for (i = 0; i < seedS.length; i++) {
-            spawnBeltPart(seedS[i], Math.floor(Math.random() * 3),
-              (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.12);
-          }
-        }
+        // ---- the belt starts EMPTY (v31): no part ever appears --
+        // ---- on the belt by itself — the loader arm at the start -
+        // ---- feeds every piece from the mixed source tote --------
 
         // ---- the pallet + tote copy, beside the cobot ------------
         if (palletPool.length) {
@@ -4880,7 +4893,17 @@
         }
 
         // ---- the cobot copy on its stand --------------------------
-        if (cobotPool.length) buildCobot(mats);
+        var cobotParts = null;
+        if (cobotPool.length) cobotParts = buildCobot(mats);
+        // ---- v31: the yellow set's tote on its stand by the -------
+        // ---- sorter, the mixed source tote by the belt's start, ---
+        // ---- and the loader cobot that feeds the belt from it -----
+        if (palletPool.length) {
+          buildToteStand(mats, YEL_TOTE, yellowSlots);
+          buildToteStand(mats, SRC_TOTE, null);
+          restockSource();
+          if (cobotParts) buildLoader(mats, cobotParts);
+        }
       }
 
       /* ================= the cobot pick-and-place ==================
@@ -4906,6 +4929,19 @@
         t = Math.max(0, Math.min(1, t));
         var dx = px - (A.x + abx * t), dy = py - (A.y + aby * t), dz = pz - (A.z + abz * t);
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
+      }
+      function fillCobotPart(parts, mats, cls, parentGroup) {
+        Object.keys(parts[cls]).forEach(function (mName) {
+          var slot = parts[cls][mName];
+          var info = mats[mName];
+          if (!info || !slot.P.length) return;
+          var geo = new THREE.BufferGeometry();
+          geo.setAttribute("position", new THREE.Float32BufferAttribute(slot.P, 3));
+          geo.setAttribute("normal", new THREE.Float32BufferAttribute(slot.N, 3));
+          geo.setAttribute("uv", new THREE.Float32BufferAttribute(slot.U, 2));
+          if (!info.normOk) geo.computeVertexNormals();
+          parentGroup.add(new THREE.Mesh(geo, info.mat));
+        });
       }
       function buildCobot(mats) {
         var tris = cobotPool;
@@ -4971,73 +5007,71 @@
             for (var j4 = 0; j4 < 6; j4++) slot.U.push(tr.u[j4]);
           }
         });
-        function fillPart(cls, parentGroup) {
-          Object.keys(parts[cls]).forEach(function (mName) {
-            var slot = parts[cls][mName];
-            var info = mats[mName];
-            if (!info || !slot.P.length) return;
-            var geo = new THREE.BufferGeometry();
-            geo.setAttribute("position", new THREE.Float32BufferAttribute(slot.P, 3));
-            geo.setAttribute("normal", new THREE.Float32BufferAttribute(slot.N, 3));
-            geo.setAttribute("uv", new THREE.Float32BufferAttribute(slot.U, 2));
-            if (!info.normOk) geo.computeVertexNormals();
-            parentGroup.add(new THREE.Mesh(geo, info.mat));
-          });
-        }
-        // the stand: a simple dark pedestal in the station's own
-        // flat style, sized so the gripper works at belt height
-        var standMat = new THREE.MeshBasicMaterial({ color: 0x212429, toneMapped: false });
-        function standBox(w, h, d, y) {
-          var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), standMat);
-          m.position.set(COBOT_POS.x, y, COBOT_POS.z);
-          scene.add(m);
-        }
-        standBox(0.52, 0.05, 0.52, 0.025);
-        standBox(0.34, 0.70, 0.34, 0.40);
-        standBox(0.46, 0.03, 0.46, 0.765);
-        addCollider({ minX: -9.11, maxX: -8.77, minZ: 2.19, maxZ: 2.53 });
-
-        var root = new THREE.Group();
-        root.position.set(COBOT_POS.x, COBOT_POS.y, COBOT_POS.z);
-        scene.add(root);
-        fillPart("base", root);
-        var yawG = new THREE.Group();
-        root.add(yawG);
-        fillPart("column", yawG);
-        var shG = new THREE.Group();
-        shG.position.set(COBOT_S.x - COBOT_BASE.x, COBOT_S.y - COBOT_BASE.y, COBOT_S.z - COBOT_BASE.z);
-        yawG.add(shG);
-        fillPart("shoulder", shG);
-        var elG = new THREE.Group();
-        elG.position.set(COBOT_E.x - COBOT_S.x, COBOT_E.y - COBOT_S.y, COBOT_E.z - COBOT_S.z);
-        shG.add(elG);
-        fillPart("elbow", elG);
-        var wrG = new THREE.Group();
-        wrG.position.set(COBOT_W.x - COBOT_E.x, COBOT_W.y - COBOT_E.y, COBOT_W.z - COBOT_E.z);
-        elG.add(wrG);
-        fillPart("tool", wrG);
-        var tip = new THREE.Object3D();
-        tip.position.set(0, -COBOT_TOOL, 0);
-        wrG.add(tip);
-        cobotTipObj = tip;
+        // the rig itself — stand plus pivots — is built by
+        // buildCobotRig below, so the v31 loader at the belt's
+        // start can reuse it verbatim
+        var rig = buildCobotRig(parts, mats, COBOT_POS);
+        cobotTipObj = rig.tip;
 
         var authored = { yaw: COBOT_YAW0, l1: COBOT_L1_0, l2: COBOT_L2_0 };
         cobotAnim = {
           mode: "settle", t: 0, dur: 1.4,
           from: authored, to: cobotPoseFor(BELT_CX, BELT_TOP + 0.12 + 0.22, BELT_PICK_Z),
           pose: authored, part: null, slot: null, lastSlot: null, lastH: 0.12,
-          yawG: yawG, shG: shG, elG: elG, wrG: wrG
+          yawG: rig.yawG, shG: rig.shG, elG: rig.elG, wrG: rig.wrG
         };
         applyCobotPose(authored);
+        return parts;
+      }
+      // one cobot rig: the dark pedestal stand (in the station's
+      // own flat style, sized so the gripper works at belt height)
+      // plus the segmented arm on nested pivots, standing at the
+      // given position — the sorter at the belt's end and the
+      // loader at its start are this same rig twice
+      function buildCobotRig(parts, mats, pos) {
+        var standMat = new THREE.MeshBasicMaterial({ color: 0x212429, toneMapped: false });
+        function standBox(w, h, d, y) {
+          var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), standMat);
+          m.position.set(pos.x, y, pos.z);
+          scene.add(m);
+        }
+        standBox(0.52, 0.05, 0.52, 0.025);
+        standBox(0.34, 0.70, 0.34, 0.40);
+        standBox(0.46, 0.03, 0.46, 0.765);
+        addCollider({ minX: pos.x - 0.17, maxX: pos.x + 0.17, minZ: pos.z - 0.17, maxZ: pos.z + 0.17 });
+
+        var root = new THREE.Group();
+        root.position.set(pos.x, pos.y, pos.z);
+        scene.add(root);
+        fillCobotPart(parts, mats, "base", root);
+        var yawG = new THREE.Group();
+        root.add(yawG);
+        fillCobotPart(parts, mats, "column", yawG);
+        var shG = new THREE.Group();
+        shG.position.set(COBOT_S.x - COBOT_BASE.x, COBOT_S.y - COBOT_BASE.y, COBOT_S.z - COBOT_BASE.z);
+        yawG.add(shG);
+        fillCobotPart(parts, mats, "shoulder", shG);
+        var elG = new THREE.Group();
+        elG.position.set(COBOT_E.x - COBOT_S.x, COBOT_E.y - COBOT_S.y, COBOT_E.z - COBOT_S.z);
+        shG.add(elG);
+        fillCobotPart(parts, mats, "elbow", elG);
+        var wrG = new THREE.Group();
+        wrG.position.set(COBOT_W.x - COBOT_E.x, COBOT_W.y - COBOT_E.y, COBOT_W.z - COBOT_E.z);
+        elG.add(wrG);
+        fillCobotPart(parts, mats, "tool", wrG);
+        var tip = new THREE.Object3D();
+        tip.position.set(0, -COBOT_TOOL, 0);
+        wrG.add(tip);
+        return { yawG: yawG, shG: shG, elG: elG, wrG: wrG, tip: tip };
       }
       // two-link IK: the pose (base yaw + the two link angles from
       // vertical) that puts the gripper tip on the given point
-      function cobotPoseFor(tipX, tipY, tipZ) {
+      function cobotPoseForPos(pos, tipX, tipY, tipZ) {
         var wx = tipX, wy = tipY + COBOT_TOOL, wz = tipZ;
-        var dx = wx - COBOT_POS.x, dz = wz - COBOT_POS.z;
+        var dx = wx - pos.x, dz = wz - pos.z;
         var yaw = Math.atan2(dz, -dx);
         var d = Math.sqrt(dx * dx + dz * dz);
-        var u = d, v = wy - (COBOT_POS.y + (COBOT_S.y - COBOT_BASE.y));
+        var u = d, v = wy - (pos.y + (COBOT_S.y - COBOT_BASE.y));
         var r = Math.sqrt(u * u + v * v);
         var maxR = COBOT_L1 + COBOT_L2 - 0.02;
         if (r > maxR) { var k = maxR / r; u *= k; v *= k; r = maxR; }
@@ -5051,8 +5085,8 @@
         var lam2 = lam1 + (Math.PI - Math.acos(cosB));
         return { yaw: yaw, l1: lam1, l2: lam2 };
       }
-      function applyCobotPose(pose) {
-        var A = cobotAnim;
+      function cobotPoseFor(tipX, tipY, tipZ) { return cobotPoseForPos(COBOT_POS, tipX, tipY, tipZ); }
+      function applyPoseTo(A, pose) {
         if (!A) return;
         var ds = pose.l1 - COBOT_L1_0;
         var de = (pose.l2 - COBOT_L2_0) - ds;
@@ -5061,6 +5095,7 @@
         A.elG.rotation.z = de;
         A.wrG.rotation.z = -(ds + de);
       }
+      function applyCobotPose(pose) { applyPoseTo(cobotAnim, pose); }
       function cobotHoverPick() { return cobotPoseFor(BELT_CX, BELT_TOP + 0.12 + 0.22, BELT_PICK_Z); }
       function cobotGo(mode, dur, toPose) {
         var A = cobotAnim;
@@ -5069,6 +5104,214 @@
         A.dur = Math.max(0.05, dur);
         A.from = { yaw: A.pose.yaw, l1: A.pose.l1, l2: A.pose.l2 };
         A.to = toPose;
+      }
+
+      /* ================= v31: the loader cobot ===================
+         A second cobot — the same rig as the sorter — stands at
+         the belt's start (south end), takes pieces one by one out
+         of the mixed source tote beside it and places each on the
+         belt start; the belt carries it to the sorter, which boxes
+         it by colour. When the source tote runs empty it is quietly
+         restocked (the same fiction as the full-set swap at the
+         other end). */
+      // one of the humanoid cell's blue totes (the lower of the
+      // stacked pair) on a low dark stand in the station's own
+      // style; when a slots array is given it is filled with the
+      // tote's place slots (the yellow set)
+      var TOTE_STAND_TOP = 0.46;
+      function buildToteStand(mats, C, slots) {
+        var geos = {};
+        for (var i = 0; i < palletPool.length; i++) {
+          var tr = palletPool[i];
+          if (!tr.mat || tr.mat.indexOf("tote") !== 0) continue;
+          var ok = true;
+          for (var j = 1; j < 9; j += 3) if (tr.p[j] < 0.14 || tr.p[j] > 0.47) { ok = false; break; }
+          if (!ok) continue;
+          var slot = geos[tr.mat];
+          if (!slot) slot = geos[tr.mat] = { P: [], N: [], U: [] };
+          for (j = 0; j < 9; j += 3) {
+            slot.P.push(tr.p[j] + 1.42, tr.p[j + 1] - 0.16, tr.p[j + 2] - 2.03);
+            slot.N.push(tr.n[j], tr.n[j + 1], tr.n[j + 2]);
+          }
+          for (j = 0; j < 6; j++) slot.U.push(tr.u[j]);
+        }
+        var standMat = new THREE.MeshBasicMaterial({ color: 0x212429, toneMapped: false });
+        function sBox(w, h, d, y) {
+          var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), standMat);
+          m.position.set(C.x, y, C.z);
+          scene.add(m);
+        }
+        sBox(0.52, 0.05, 0.52, 0.025);
+        sBox(0.34, 0.41, 0.34, 0.255);
+        sBox(0.58, 0.04, 0.44, 0.44);
+        var tg = new THREE.Group();
+        Object.keys(geos).forEach(function (mName) {
+          var info = mats[mName];
+          if (!info || !geos[mName].P.length) return;
+          var geo = new THREE.BufferGeometry();
+          geo.setAttribute("position", new THREE.Float32BufferAttribute(geos[mName].P, 3));
+          geo.setAttribute("normal", new THREE.Float32BufferAttribute(geos[mName].N, 3));
+          geo.setAttribute("uv", new THREE.Float32BufferAttribute(geos[mName].U, 2));
+          if (!info.normOk) geo.computeVertexNormals();
+          tg.add(new THREE.Mesh(geo, info.mat));
+        });
+        tg.position.set(C.x, TOTE_STAND_TOP, C.z);
+        scene.add(tg);
+        addCollider({ minX: C.x - 0.29, maxX: C.x + 0.29, minZ: C.z - 0.26, maxZ: C.z + 0.26 });
+        if (slots) {
+          var offs = [[-0.10, -0.055], [0.10, -0.055], [-0.10, 0.075], [0.10, 0.075]];
+          var layerY = [0.48, 0.61, 0.74];
+          for (var L = 0; L < layerY.length; L++) {
+            for (var o = 0; o < offs.length; o++) {
+              slots.push({ x: C.x + offs[o][0], y: layerY[L], z: C.z + offs[o][1], taken: false });
+            }
+          }
+        }
+      }
+      // the mixed pieces waiting in the source tote: eight pieces,
+      // four blue and four yellow in shuffled order, stacked 2x2
+      // over two layers; the loader takes them top layer first
+      var SRC_OFFS = [[-0.10, -0.055], [0.10, -0.055], [-0.10, 0.075], [0.10, 0.075]];
+      var SRC_LAYERS = [0.48, 0.61];
+      function restockSource() {
+        if (srcProps.length) return;
+        var cols = [0, 0, 0, 0, 1, 1, 1, 1];
+        for (var i = cols.length - 1; i > 0; i--) {
+          var j = Math.floor(Math.random() * (i + 1));
+          var tmp = cols[i]; cols[i] = cols[j]; cols[j] = tmp;
+        }
+        var n = 0;
+        for (var L = 0; L < SRC_LAYERS.length; L++) {
+          for (var o = 0; o < SRC_OFFS.length; o++) {
+            var inst = makeBeltPart(cols[n]);
+            n++;
+            if (!inst) continue;
+            var px = SRC_TOTE.x + SRC_OFFS[o][0], pz = SRC_TOTE.z + SRC_OFFS[o][1];
+            inst.group.position.set(px, SRC_LAYERS[L], pz);
+            scene.add(inst.group);
+            srcProps.push({ tpl: inst.tpl, group: inst.group, h: inst.h, x: px, y: SRC_LAYERS[L], z: pz });
+          }
+        }
+      }
+      var loaderTipV = new THREE.Vector3();
+      function loaderPoseFor(tipX, tipY, tipZ) { return cobotPoseForPos(LOADER_POS, tipX, tipY, tipZ); }
+      function loaderGo(mode, dur, toPose) {
+        var A = loaderAnim;
+        A.mode = mode;
+        A.t = 0;
+        A.dur = Math.max(0.05, dur);
+        A.from = { yaw: A.pose.yaw, l1: A.pose.l1, l2: A.pose.l2 };
+        A.to = toPose;
+      }
+      function buildLoader(mats, parts) {
+        var rig = buildCobotRig(parts, mats, LOADER_POS);
+        loaderTipObj = rig.tip;
+        var authored = { yaw: COBOT_YAW0, l1: COBOT_L1_0, l2: COBOT_L2_0 };
+        loaderAnim = {
+          mode: "wait", t: 0, dur: 0.1, cool: 1.2,
+          from: authored, to: authored, pose: authored,
+          prop: null, part: null,
+          yawG: rig.yawG, shG: rig.shG, elG: rig.elG, wrG: rig.wrG
+        };
+        applyPoseTo(loaderAnim, authored);
+      }
+      function updateLoader(dt) {
+        var A = loaderAnim;
+        if (!A) return;
+        if (A.mode === "wait") {
+          A.cool -= dt;
+          if (A.cool > 0) return;
+          // feed only while the belt's start is clear and the loop
+          // is not already full of pieces on their way to the sorter
+          var inLoop = 0, startClear = true, i, p;
+          for (i = 0; i < beltParts.length; i++) {
+            p = beltParts[i];
+            if (p.state === "belt" || p.state === "arm" || p.state === "loader") inLoop++;
+            if (p.state === "belt" && p.s < BELT_PLACE_Z + 0.48) startClear = false;
+          }
+          if (!startClear || inLoop >= 6) return;
+          if (!srcProps.length) restockSource();
+          if (!srcProps.length) return;
+          var prop = srcProps[srcProps.length - 1];
+          A.prop = prop;
+          loaderGo("descend", 0.55, loaderPoseFor(prop.x, prop.y + prop.h + 0.004, prop.z));
+          return;
+        }
+        A.t += dt;
+        var k = Math.min(1, A.t / A.dur);
+        var e = k * k * k * (k * (k * 6 - 15) + 10); // smootherstep
+        var dyaw = ((A.to.yaw - A.from.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+        A.pose = {
+          yaw: A.from.yaw + dyaw * e,
+          l1: A.from.l1 + (A.to.l1 - A.from.l1) * e,
+          l2: A.from.l2 + (A.to.l2 - A.from.l2) * e
+        };
+        applyPoseTo(A, A.pose);
+        if (k < 1) return;
+        var P = A.part, R = A.prop;
+        switch (A.mode) {
+          case "descend":
+            loaderGo("grip", 0.28, A.to);
+            break;
+          case "grip": {
+            // the waiting prop becomes the real part, riding the
+            // loader's gripper from the prop's own spot
+            srcProps.splice(srcProps.indexOf(R), 1);
+            scene.remove(R.group);
+            var inst = makeBeltPart(R.tpl);
+            if (!inst) { A.prop = null; A.mode = "wait"; break; }
+            inst.state = "loader";
+            inst.s = BELT_PLACE_Z;
+            inst.xJit = 0;
+            inst.yaw = 0;
+            inst.claimed = false;
+            inst.staged = false;
+            inst.vy = 0;
+            inst.heldBy = null;
+            inst.heldEntry = null;
+            inst.heldVia = null;
+            inst.slot = null;
+            inst.carryOffset = new THREE.Vector3();
+            inst.group.position.set(R.x, R.y, R.z);
+            inst.group.rotation.y = 0;
+            scene.add(inst.group);
+            beltParts.push(inst);
+            loaderTipObj.getWorldPosition(loaderTipV);
+            inst.carryOffset.copy(inst.group.position).sub(loaderTipV);
+            A.part = inst;
+            A.prop = null;
+            loaderGo("lift", 0.55, loaderPoseFor(R.x, 1.38, R.z));
+            break;
+          }
+          case "lift":
+            loaderGo("swing", 0.55, loaderPoseFor((SRC_TOTE.x + BELT_CX) / 2, 1.46, (SRC_TOTE.z + BELT_PLACE_Z) / 2));
+            break;
+          case "swing":
+            loaderGo("lower", 0.55, loaderPoseFor(BELT_CX, BELT_TOP + P.h + 0.004, BELT_PLACE_Z));
+            break;
+          case "lower":
+            loaderGo("release", 0.22, A.to);
+            break;
+          case "release":
+            if (P) {
+              P.state = "belt";
+              P.s = BELT_PLACE_Z;
+              P.xJit = 0;
+              P.yaw = 0;
+              P.group.position.set(BELT_CX, BELT_TOP, BELT_PLACE_Z);
+              P.group.rotation.set(0, 0, 0);
+            }
+            A.part = null;
+            A.cool = 0.9;
+            loaderGo("retreat", 0.5, loaderPoseFor((SRC_TOTE.x + BELT_CX) / 2, 1.46, (SRC_TOTE.z + BELT_PLACE_Z) / 2));
+            break;
+          case "retreat":
+            loaderGo("hover", 0.55, loaderPoseFor(SRC_TOTE.x, 1.32, SRC_TOTE.z));
+            break;
+          default: // hover
+            A.mode = "wait";
+            break;
+        }
       }
       var cobotTipV = new THREE.Vector3();
       function updateCobot(dt) {
@@ -5113,8 +5356,14 @@
               P.claimed = false;
               P.staged = false;
               A.lastH = P.h;
-              var nsl = nextToteSlot();
-              if (!nsl) { clearTote(); nsl = nextToteSlot(); }
+              // v31: sort by colour — blue pieces into the pallet
+              // totes (the blue set), yellow pieces into the
+              // yellow set's tote on its stand
+              var nsl = (P.tpl === 1) ? nextYellowSlot() : nextToteSlot();
+              if (!nsl) {
+                if (P.tpl === 1) { clearSet(yellowSlots); nsl = nextYellowSlot(); }
+                else { clearTote(); nsl = nextToteSlot(); }
+              }
               A.slot = nsl;
               cobotGo("lift", 0.55, cobotHoverPick());
             } else {
@@ -5209,6 +5458,12 @@
           var limit = Infinity;
           if (i > 0) limit = bps[i - 1].s - 0.36;
           if (p.claimed) limit = Math.min(limit, BELT_PICK_Z);
+          // v31: an unclaimed part stops at the gate just before
+          // the pick point and queues there for the sorter — parts
+          // never drift past the arm unclaimed (a part already
+          // past the gate, e.g. dropped there by a visitor, flows
+          // on and tips off the end instead)
+          else if (p.s <= BELT_PICK_Z - 0.36 + 0.001) limit = Math.min(limit, BELT_PICK_Z - 0.36);
           var ns = p.s + BELT_SPEED * dt;
           if (ns > limit) ns = Math.max(p.s, limit);
           p.s = ns;
@@ -5216,40 +5471,29 @@
           p.group.position.set(BELT_CX + p.xJit, BELT_TOP, p.s);
           p.group.rotation.y = p.yaw;
         }
-        // the front part wraps to the start and rejoins the flow
+        // v31: no wrap any more — a part that reaches the belt's
+        // end unclaimed (the sorter was kept from it, e.g. by a
+        // visitor) tips off the end, lands on the floor and leaves
+        // the loop; the loader feeds its replacement the proper way
         if (bps.length && bps[0].s >= BELT_Z1 - 0.0001 && !bps[0].claimed) {
           p = bps[0];
-          var minS = Infinity;
-          for (i = 0; i < bps.length; i++) if (bps[i] !== p && bps[i].s < minS) minS = bps[i].s;
-          p.s = Math.max(0.86, Math.min(BELT_Z0, minS - 0.36));
-          p.xJit = (Math.random() - 0.5) * 0.12;
-          p.yaw = (Math.random() - 0.5) * 0.9;
-          if (Math.random() < 0.5) setPartType(p, Math.floor(Math.random() * 3));
-          p.group.position.set(BELT_CX + p.xJit, BELT_TOP, p.s);
-          p.group.rotation.y = p.yaw;
+          p.state = "fall";
+          p.vy = 0;
+          p.afterFall = "floor";
+          p.fallTargetY = 0;
+          p.removeOnLand = true;
+          p.group.position.set(BELT_CX + p.xJit, BELT_TOP, BELT_Z1 + 0.25);
         }
-        // keep the flow stocked: a part boxed by the cobot (or
-        // carried off) is replaced at the start when it is clear
-        beltSpawnCool -= dt;
-        var loose = 0, onBelt = 0, startClear = true;
-        for (i = 0; i < beltParts.length; i++) {
-          p = beltParts[i];
-          if (p.state !== "boxed") loose++;
-          if (p.state === "belt") {
-            onBelt++;
-            if (p.s < BELT_Z0 + 0.40) startClear = false;
-          }
-        }
-        if (beltTemplates.length && loose < 7 && onBelt < 6 && startClear && beltSpawnCool <= 0) {
-          spawnBeltPart(BELT_Z0, Math.floor(Math.random() * 3),
-            (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.12);
-          beltSpawnCool = 1.4;
-        }
+        // (v31: the flow is stocked by the loader arm alone —
+        // updateLoader; nothing spawns a part onto the belt here)
         // per-part states: carried, held, falling
         for (i = 0; i < beltParts.length; i++) {
           p = beltParts[i];
           if (p.state === "arm" && cobotTipObj) {
             cobotTipObj.getWorldPosition(beltTv1);
+            p.group.position.copy(beltTv1).add(p.carryOffset);
+          } else if (p.state === "loader" && loaderTipObj) {
+            loaderTipObj.getWorldPosition(beltTv1);
             p.group.position.copy(beltTv1).add(p.carryOffset);
           } else if (p.state === "held") {
             var en = p.heldEntry;
@@ -5275,6 +5519,13 @@
               p.group.position.y = p.fallTargetY;
               landPart(p);
             }
+          }
+        }
+        // v31: a part that tipped off the belt's end leaves the loop
+        for (i = beltParts.length - 1; i >= 0; i--) {
+          if (beltParts[i].removeOnLand && beltParts[i].state === "floor") {
+            scene.remove(beltParts[i].group);
+            beltParts.splice(i, 1);
           }
         }
       }
@@ -5329,6 +5580,17 @@
           } else {
             p.afterFall = "floor";
             p.fallTargetY = 0.74; // the tote's rim — it lands on top
+          }
+        } else if (pos.x >= -8.76 && pos.x <= -8.24 && pos.z >= 1.74 && pos.z <= 2.12) {
+          // v31: dropped over the yellow set's tote — it boxes there
+          var sl2 = nextYellowSlot();
+          if (sl2) {
+            p.slot = sl2;
+            p.afterFall = "boxed";
+            p.fallTargetY = sl2.y;
+          } else {
+            p.afterFall = "floor";
+            p.fallTargetY = 0.76; // the tote's rim — it lands on top
           }
         } else {
           p.afterFall = "floor";
@@ -6479,6 +6741,7 @@
           // the oval conveyor's parts circulate on their loop and
           // can be grabbed the same way
           updateCobot(dt);
+          updateLoader(dt);
           updateBeltStation(dt);
           updateOvalStation(dt);
           // the VR hands follow their controllers only while

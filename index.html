@@ -1468,10 +1468,29 @@
       var PART_BOX_AMBER = { minX: -9.60, maxX: -9.36, minY: 0.88, maxY: 1.02, minZ: 2.41, maxZ: 2.70 };
       var PART_BOX_LID = { minX: -10.29, maxX: -9.91, minY: 0.88, maxY: 1.04, minZ: -0.75, maxZ: -0.46 };
       var PART_TPL = [
-        { box: PART_BOX_BLUE, mat: "eq_blue_Standard_0A3D9E", ox: -9.48, oy: 0.90, oz: 1.465, h: 0.12 },
-        { box: PART_BOX_AMBER, mat: "eq_amber_Standard_F2991A", ox: -9.48, oy: 0.90, oz: 2.555, h: 0.09 },
+        { box: PART_BOX_BLUE, mat: "eq_blue_Standard_0A3D9E", ox: -9.48, oy: 0.90, oz: 1.465, h: 0.12, s: 0.54 },
+        { box: PART_BOX_AMBER, mat: "eq_amber_Standard_F2991A", ox: -9.48, oy: 0.90, oz: 2.555, h: 0.09, s: 0.60 },
         { box: PART_BOX_LID, mat: null, ox: -10.10, oy: 0.90, oz: -0.605, h: 0.11 }
       ];
+      // v34: the belt station's totes, measured on the built
+      // geometry (all three destination/source totes are the one
+      // authored tote): interior 0.48 (X) x 0.335 (Z), its floor
+      // at Y 0.60 and its rim at Y 0.76 — only 0.16 of usable
+      // depth. The authored pieces (blue 0.22 x 0.25 x 0.12,
+      // amber 0.18 x 0.231 x 0.09) could never fit that: at the
+      // old 2x2 offsets they overlapped each other, poked through
+      // the front and back walls, and the old layer heights
+      // (0.47/0.60/0.73) buried the first layer under the floor
+      // and pushed the third through the rim. So the pieces are
+      // scaled at template build (PART_TPL s: blue -> 0.119 x
+      // 0.135 x 0.065, amber -> 0.108 x 0.139 x 0.054) and the
+      // slots become a 2x2 grid over TWO layers starting at the
+      // real floor, centred on the interior (whose centre sits
+      // +0.005 in Z from each tote's nominal centre): every piece
+      // then rests inside its tote with margin on all sides and
+      // its top below the rim.
+      var TOTE_FLOOR_Y = 0.60;
+      var TOTE_SLOT_OFFS = [[-0.075, -0.0725], [0.075, -0.0725], [-0.075, 0.0825], [0.075, 0.0825]];
       // the humanoid cell's pallet + stacked totes (copied, not moved)
       var PALLET_BOX = { minX: -2.00, maxX: -0.84, minY: -0.02, maxY: 0.76, minZ: 1.49, maxZ: 2.51 };
       var PALLET_POS = { x: -8.66, z: 2.92 };   // the copy, beside the cobot
@@ -4818,8 +4837,9 @@
             if (tr.tpl !== tp) continue;
             var slot = slots[tr.mat];
             if (!slot) slot = slots[tr.mat] = { P: [], N: [], U: [] };
+            var psc = def.s || 1;
             for (j = 0; j < 9; j += 3) {
-              slot.P.push(tr.p[j] - def.ox, tr.p[j + 1] - def.oy, tr.p[j + 2] - def.oz);
+              slot.P.push((tr.p[j] - def.ox) * psc, (tr.p[j + 1] - def.oy) * psc, (tr.p[j + 2] - def.oz) * psc);
               slot.N.push(tr.n[j], tr.n[j + 1], tr.n[j + 2]);
             }
             for (j = 0; j < 6; j++) slot.U.push(tr.u[j]);
@@ -4836,7 +4856,7 @@
             geos[mName] = geo;
             mmap[mName] = info.mat;
           });
-          if (Object.keys(geos).length) beltTemplates[tp] = { geos: geos, mat: mmap, h: def.h };
+          if (Object.keys(geos).length) beltTemplates[tp] = { geos: geos, mat: mmap, h: def.h * (def.s || 1) };
         }
 
         // ---- the belt itself runs: a subtly striped top sheet ----
@@ -4897,12 +4917,12 @@
           palletGroup.position.set(PALLET_POS.x, 0, PALLET_POS.z);
           scene.add(palletGroup);
           addCollider({ minX: -9.21, maxX: -8.11, minZ: 2.44, maxZ: 3.40 });
-          // place slots inside the tote: a 2x2 grid per layer, three
-          // layers up the tote's mouth (tote centre lands at
-          // PALLET_POS + (0, 0.03) from the authored layout)
+          // place slots inside the tote: a 2x2 grid per layer, two
+          // layers up from the tote's real floor (v34; tote centre
+          // lands at PALLET_POS + (0, 0.03) from the authored layout)
           var tcx = PALLET_POS.x, tcz = PALLET_POS.z + 0.03;
-          var offs = [[-0.10, -0.055], [0.10, -0.055], [-0.10, 0.075], [0.10, 0.075]];
-          var layerY = [0.47, 0.60, 0.73];
+          var offs = TOTE_SLOT_OFFS;
+          var layerY = [TOTE_FLOOR_Y, TOTE_FLOOR_Y + (beltTemplates[0] ? beltTemplates[0].h : 0.065)];
           for (var L = 0; L < layerY.length; L++) {
             for (var o = 0; o < offs.length; o++) {
               toteSlots.push({ x: tcx + offs[o][0], y: layerY[L], z: tcz + offs[o][1], taken: false });
@@ -5213,8 +5233,8 @@
         scene.add(tg);
         addCollider({ minX: C.x - 0.29, maxX: C.x + 0.29, minZ: C.z - 0.26, maxZ: C.z + 0.26 });
         if (slots) {
-          var offs = [[-0.10, -0.055], [0.10, -0.055], [-0.10, 0.075], [0.10, 0.075]];
-          var layerY = [0.48, 0.61, 0.74];
+          var offs = TOTE_SLOT_OFFS;
+          var layerY = [TOTE_FLOOR_Y, TOTE_FLOOR_Y + (beltTemplates[1] ? beltTemplates[1].h : 0.054)];
           for (var L = 0; L < layerY.length; L++) {
             for (var o = 0; o < offs.length; o++) {
               slots.push({ x: C.x + offs[o][0], y: layerY[L], z: C.z + offs[o][1], taken: false });
@@ -5225,8 +5245,7 @@
       // the mixed pieces waiting in the source tote: eight pieces,
       // four blue and four yellow in shuffled order, stacked 2x2
       // over two layers; the loader takes them top layer first
-      var SRC_OFFS = [[-0.10, -0.055], [0.10, -0.055], [-0.10, 0.075], [0.10, 0.075]];
-      var SRC_LAYERS = [0.48, 0.61];
+      var SRC_OFFS = TOTE_SLOT_OFFS;
       function restockSource() {
         if (srcProps.length) return;
         var cols = [0, 0, 0, 0, 1, 1, 1, 1];
@@ -5235,15 +5254,21 @@
           var tmp = cols[i]; cols[i] = cols[j]; cols[j] = tmp;
         }
         var n = 0;
-        for (var L = 0; L < SRC_LAYERS.length; L++) {
+        // v34: layer one rests on the tote's real floor; layer two
+        // rests on the piece below it in the same column (the two
+        // colours have different heights after the v34 scaling)
+        var colTop = [TOTE_FLOOR_Y, TOTE_FLOOR_Y, TOTE_FLOOR_Y, TOTE_FLOOR_Y];
+        for (var L = 0; L < 2; L++) {
           for (var o = 0; o < SRC_OFFS.length; o++) {
             var inst = makeBeltPart(cols[n]);
             n++;
             if (!inst) continue;
             var px = SRC_TOTE.x + SRC_OFFS[o][0], pz = SRC_TOTE.z + SRC_OFFS[o][1];
-            inst.group.position.set(px, SRC_LAYERS[L], pz);
+            var py = colTop[o];
+            inst.group.position.set(px, py, pz);
             scene.add(inst.group);
-            srcProps.push({ tpl: inst.tpl, group: inst.group, h: inst.h, x: px, y: SRC_LAYERS[L], z: pz });
+            srcProps.push({ tpl: inst.tpl, group: inst.group, h: inst.h, x: px, y: py, z: pz });
+            colTop[o] = py + inst.h;
           }
         }
       }

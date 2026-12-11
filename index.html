@@ -293,7 +293,8 @@
         <h2>Walk the Academy</h2>
         <p class="lede">Walk the lab floor at eye level. Hold the mouse button and drag to look around.</p>
         <ul class="keys">
-          <li><span><kbd>W A S D</kbd> / <kbd>↑←↓→</kbd></span> move</li>
+          <li><span><kbd>W A S D</kbd> / <kbd>↑↓</kbd></span> move</li>
+          <li><span><kbd>←</kbd> <kbd>→</kbd></span> turn</li>
           <li><span><kbd>Mouse</kbd></span> hold and drag to look</li>
           <li><span><kbd>Wheel</kbd></span> scroll to walk forward / back</li>
           <li><span><kbd>R</kbd></span> back to the start</li>
@@ -6838,8 +6839,15 @@
             var f = 0, s = 0;
             if (keys["w"] || keys["ArrowUp"]) f += 1;
             if (keys["s"] || keys["ArrowDown"]) f -= 1;
-            if (keys["d"] || keys["ArrowRight"]) s += 1;
-            if (keys["a"] || keys["ArrowLeft"]) s -= 1;
+            if (keys["d"]) s += 1;
+            if (keys["a"]) s -= 1;
+            // Left/Right ARROW keys turn the view (Rodrigo, Dec 11,
+            // 2026): through v34 they strafed, mirroring A/D; now,
+            // while held, they rotate the yaw smoothly at the VR
+            // thumbstick's full-tilt rate (~1.9 rad/s, ~110 deg/s).
+            // A and D keep strafing, exactly as before.
+            if (keys["ArrowLeft"]) player.yaw += 1.9 * dt;
+            if (keys["ArrowRight"]) player.yaw -= 1.9 * dt;
             f += -stickVec.y; s += stickVec.x;
             var len = Math.sqrt(f * f + s * s);
             if (len > 0.01) {

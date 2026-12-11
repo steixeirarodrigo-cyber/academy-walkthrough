@@ -5139,17 +5139,25 @@
       // v32 (Rodrigo): the same no-lid rule at the belt station —
       // the totes are built OPEN, so the sorted pieces can be seen
       // inside and the loader can take pieces out of the source
-      // tote. A tote's lid is two parts, both measured in the
-      // pool's authored coords: the flat tote_lt slab resting on
-      // the rim (every tri starts at the slab's underside, H 0.41
-      // for the lower tote / 0.71 for the upper) and the tote
-      // box's own flat top face (H 0.42 / 0.72). The tote_lt
-      // sliver on the front face (H 0.30-0.35 / 0.60-0.65) is a
-      // handle, not a lid, and stays.
+      // tote. v33 (Rodrigo, with a screenshot of the yellow tote:
+      // "Vc tirou a lateral. Nao a tampa superior"): v32's tote_lt
+      // test keyed on the tri's LOWEST vertex, which also caught
+      // the cap's vertical skirt band — a side wall — while the
+      // flat slab still seen on top of the stand totes was the
+      // UPPER tote's floor leaking into buildToteStand (see
+      // there). A lid is a FLAT horizontal face at one of the
+      // cover heights, all measured in the pool's authored
+      // coords: the cap's underside (H 0.41 / 0.71), the tote
+      // box's own top face (H 0.42 / 0.72) and the cap's top
+      // (H 0.46 / 0.76). Everything else stays exactly as
+      // authored: the four walls, the bottom, the cap's skirt
+      // band and the tote_lt front handle (H 0.30-0.35 /
+      // 0.60-0.65).
       function isToteLidTri(tr) {
         if (!tr.mat || tr.mat.indexOf("tote") !== 0) return false;
         var mn = 1e9, mx = -1e9, j;
         for (j = 1; j < 9; j += 3) { var y = tr.p[j]; if (y < mn) mn = y; if (y > mx) mx = y; }
+        if (mx - mn > 0.002) return false;   // v33: only a flat face can be a cover — sides stay
         if (tr.mat.indexOf("tote_lt") === 0) return (mn >= 0.40 && mn <= 0.47) || (mn >= 0.70 && mn <= 0.77);
         return (mn >= 0.415 && mx <= 0.425) || (mn >= 0.715 && mx <= 0.725);
       }
@@ -5159,10 +5167,20 @@
         for (var i = 0; i < palletPool.length; i++) {
           var tr = palletPool[i];
           if (!tr.mat || tr.mat.indexOf("tote") !== 0) continue;
-          if (isToteLidTri(tr)) continue;   // v32: built lidless (see isToteLidTri)
+          if (isToteLidTri(tr)) continue;   // v33: built open (see isToteLidTri)
           var ok = true;
           for (var j = 1; j < 9; j += 3) if (tr.p[j] < 0.14 || tr.p[j] > 0.47) { ok = false; break; }
           if (!ok) continue;
+          // v33: the UPPER tote's flat floor (all three verts at
+          // H 0.46, facing down) also falls inside the band above
+          // — it is no part of the lower tote. In v31 the cap hid
+          // it; v32 removed the cap and left it floating over the
+          // mouth, where it read as the lid Rodrigo still saw.
+          // The lower tote's own flat faces up there are the lid
+          // tris, already skipped above, so this catches only the
+          // stray floor.
+          if (tr.p[1] >= 0.44 && tr.p[4] >= 0.44 && tr.p[7] >= 0.44 &&
+              Math.max(tr.p[1], tr.p[4], tr.p[7]) - Math.min(tr.p[1], tr.p[4], tr.p[7]) <= 0.002) continue;
           var slot = geos[tr.mat];
           if (!slot) slot = geos[tr.mat] = { P: [], N: [], U: [] };
           for (j = 0; j < 9; j += 3) {

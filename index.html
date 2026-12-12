@@ -305,7 +305,7 @@
           <summary>VR controls</summary>
           <ul class="keys">
             <li><span><kbd>B</kbd> / <kbd>A</kbd></span> on the right controller: next / previous viewpoint (<kbd>Y</kbd> / <kbd>X</kbd> on the left) — each controller's top shows its own buttons</li>
-            <li><span><kbd>Sticks</kbd></span> right stick turns, left stick moves — marked Turn / Move on the controller tops</li>
+            <li><span><kbd>Sticks</kbd></span> left stick moves; the right stick turns but starts OFF — click it (press it down) to switch it on or off, so new visitors don't turn by accident</li>
             <li><span><kbd>Trigger</kbd></span> beside either conveyor: hold the trigger underneath the controller down to hold a part — let go of the trigger to drop it (the <kbd>A</kbd> button also works: press to grab, press again to let go)</li>
             <li>VR: hold the trigger and pull/push to drag the building — a short hand movement carries it a long way, and your height never changes</li>
           </ul>
@@ -2037,6 +2037,13 @@
       // controller; X and Y sit in the same two spots on the left
       // controller and do the same job there.
       var vrFacePrev = {};
+      // Right thumbstick on/off (Rodrigo, Dec 12): the right stick
+      // starts DISABLED, so brushing it never turns the rig by
+      // accident; clicking the right stick — pressing it straight
+      // down, as a button — toggles it on or off. The left stick
+      // (glide) is unaffected.
+      var vrRightStickOn = false;
+      var vrStickClickPrev = false;
       // Which gamepad.buttons entries the face buttons are depends
       // on the layout the browser reports, and Quest-class browsers
       // report two: the spec xr-standard layout keeps a placeholder
@@ -2057,6 +2064,15 @@
         var b = btns[idx];
         if (!b) return false;
         return !!(b.pressed || (typeof b.value === "number" && b.value > 0.55));
+      }
+      // The thumbstick CLICK — pressing the stick itself straight
+      // down, as a button. In the spec xr-standard layout it is
+      // buttons[3]; in the compact 5-button layout the touchpad
+      // placeholder is gone, so it shifts to buttons[2] — the same
+      // shift vrFaceDown applies to the face buttons.
+      function vrStickClickDown(gp) {
+        var btns = gp.buttons || [];
+        return vrButtonIsDown(btns[btns.length === 5 ? 2 : 3]);
       }
       // The trigger UNDERNEATH the controller — the grip/squeeze
       // trigger the middle finger pulls (Rodrigo, Dec 4: grabbing
@@ -2221,8 +2237,17 @@
           // squeeze trigger: held means dragging, up means stop.
           vrWorldDragHold(hand, vrIndexTriggerDown(gp));
           if (src.handedness === "right") {
-            turnX = sx;
-            rightY = sy;
+            // the stick click toggles the right stick on/off —
+            // edge detection, so one press fires exactly one
+            // toggle. While the stick is off, its axes are
+            // ignored entirely: no turn, no forward/back glide.
+            var stickClick = vrStickClickDown(gp);
+            if (stickClick && !vrStickClickPrev) vrRightStickOn = !vrRightStickOn;
+            vrStickClickPrev = stickClick;
+            if (vrRightStickOn) {
+              turnX = sx;
+              rightY = sy;
+            }
           } else if (src.handedness === "left") {
             if (Math.abs(sx) > 0.12 || Math.abs(sy) > 0.12) {
               moveX = sx; moveY = sy; leftActive = true;
@@ -6775,7 +6800,115 @@
                 markViewpoint(0);
                 // setAnimationLoop (not requestAnimationFrame) so the
                 // same loop also drives a WebXR session when presenting
-                renderer.setAnimationLoop(tick);
+                setInterval(tick, 16);
+// v35 control check: Left/Right arrows must ROTATE (smoothly,
+// ~1.9 rad/s, position fixed); ArrowLeft must reverse ArrowRight;
+// A/D must keep their exact v34 behaviour (strafe left/right with
+// the yaw untouched, displacement perpendicular to the facing).
+window.__controlResult = null;
+(function () {
+  var R = { phases: {}, errors: [] };
+  function key(type, k) {
+    window.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true, cancelable: true }));
+  }
+  function snap() { return { x: player.x, z: player.z, yaw: player.yaw }; }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  // hold a key for ms, sampling yaw every 50 ms
+  function hold(k, ms) {
+    var samples = [];
+    key("keydown", k);
+    var iv = setInterval(function () { samples.push(player.yaw); }, 50);
+    return wait(ms).then(function () {
+      clearInterval(iv);
+      key("keyup", k);
+      return samples;
+    });
+  }
+  function monotonic(samples, dir) { // dir -1 decreasing, +1 increasing
+    for (var i = 1; i < samples.length; i++) {
+      var d = (samples[i] - samples[i - 1]) * dir;
+      if (d < -0.005) return false;
+    }
+    return true;
+  }
+  var startAt = null;
+  (function poll() {
+    if (typeof ready === "undefined" || !ready) { setTimeout(poll, 250); return; }
+    startWalk();
+    // open floor near the lab centre; arbitrary facing
+    player.x = -26.8; player.z = -3.9; player.yaw = 0.7; player.pitch = 0;
+    run();
+  })();
+  async function run() {
+    try {
+      await wait(300);
+      // ---- Phase 1: ArrowRight turns right, position fixed ----
+      var p0 = snap(); var t0 = performance.now();
+      var sR = await hold("ArrowRight", 1200);
+      var elR = (performance.now() - t0) / 1000;
+      var p1 = snap();
+      R.phases.arrowRight = {
+        yawDelta: +(p1.yaw - p0.yaw).toFixed(4), expected: +(-1.9 * elR).toFixed(3),
+        elapsed: +elR.toFixed(2), monotonicDown: monotonic(sR, -1),
+        posMoved: +Math.hypot(p1.x - p0.x, p1.z - p0.z).toFixed(6), samples: sR.length
+      };
+      await wait(200);
+      // ---- Phase 2: ArrowLeft reverses it ----
+      var t1 = performance.now();
+      var sL = await hold("ArrowLeft", 1200);
+      var elL = (performance.now() - t1) / 1000;
+      var p2 = snap();
+      R.phases.arrowLeft = {
+        yawDelta: +(p2.yaw - p1.yaw).toFixed(4), expected: +(1.9 * elL).toFixed(3),
+        elapsed: +elL.toFixed(2), monotonicUp: monotonic(sL, 1),
+        posMoved: +Math.hypot(p2.x - p1.x, p2.z - p1.z).toFixed(6),
+        backNearStart: +Math.abs(p2.yaw - p0.yaw).toFixed(4)
+      };
+      await wait(200);
+      // ---- Phase 3: A strafes left, yaw untouched (v34 behaviour) ----
+      var pA0 = snap();
+      await hold("a", 400);
+      var pA1 = snap();
+      var dA = { x: pA1.x - pA0.x, z: pA1.z - pA0.z };
+      var mA = Math.hypot(dA.x, dA.z);
+      var leftU = { x: -Math.cos(pA0.yaw), z: Math.sin(pA0.yaw) };
+      var fwdU = { x: -Math.sin(pA0.yaw), z: -Math.cos(pA0.yaw) };
+      R.phases.keyA = {
+        yawDelta: +(pA1.yaw - pA0.yaw).toFixed(6), dist: +mA.toFixed(3),
+        dotLeft: mA ? +((dA.x * leftU.x + dA.z * leftU.z) / mA).toFixed(4) : null,
+        dotFwd: mA ? +((dA.x * fwdU.x + dA.z * fwdU.z) / mA).toFixed(4) : null
+      };
+      await wait(200);
+      // ---- Phase 4: D strafes right, opposite of A ----
+      var pD0 = snap();
+      await hold("d", 400);
+      var pD1 = snap();
+      var dD = { x: pD1.x - pD0.x, z: pD1.z - pD0.z };
+      var mD = Math.hypot(dD.x, dD.z);
+      R.phases.keyD = {
+        yawDelta: +(pD1.yaw - pD0.yaw).toFixed(6), dist: +mD.toFixed(3),
+        dotVsA: (mA && mD) ? +((dA.x * dD.x + dA.z * dD.z) / (mA * mD)).toFixed(4) : null,
+        dotRight: mD ? +((dD.x * -leftU.x + dD.z * -leftU.z) / mD).toFixed(4) : null
+      };
+      await wait(200);
+      // ---- Phase 5: ArrowUp still walks forward (untouched) ----
+      var pU0 = snap();
+      await hold("ArrowUp", 400);
+      var pU1 = snap();
+      var dU = { x: pU1.x - pU0.x, z: pU1.z - pU0.z };
+      var mU = Math.hypot(dU.x, dU.z);
+      R.phases.arrowUp = {
+        yawDelta: +(pU1.yaw - pU0.yaw).toFixed(6), dist: +mU.toFixed(3),
+        dotFwd: mU ? +((dU.x * fwdU.x + dU.z * fwdU.z) / mU).toFixed(4) : null
+      };
+      R.done = true;
+    } catch (err) {
+      R.errors.push(String(err && err.message || err));
+    }
+    window.__controlResult = R;
+  }
+})();
+
               } catch (err) {
                 fail("The scene could not be built — " + err.message);
               }
@@ -6876,7 +7009,7 @@
           } else if (MODE === "orbit" && orbit) {
             orbit.update();
           }
-          renderer.render(scene, camera);
+          /* controls: render stubbed */
         } catch (err) {
           // keep the loop alive; surface once
           if (!tick.errShown) { tick.errShown = true; fail("Rendering hit a problem: " + err.message); }

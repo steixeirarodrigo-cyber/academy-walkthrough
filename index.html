@@ -305,7 +305,7 @@
           <summary>VR controls</summary>
           <ul class="keys">
             <li><span><kbd>B</kbd> / <kbd>A</kbd></span> on the right controller: next / previous viewpoint (<kbd>Y</kbd> / <kbd>X</kbd> on the left) — each controller's top shows its own buttons</li>
-            <li><span><kbd>Sticks</kbd></span> right stick turns, left stick moves — marked Turn / Move on the controller tops</li>
+            <li><span><kbd>Sticks</kbd></span> left stick moves; the right stick is disabled, so nobody starts turning by accident</li>
             <li><span><kbd>Trigger</kbd></span> beside either conveyor: hold the trigger underneath the controller down to hold a part — let go of the trigger to drop it (the <kbd>A</kbd> button also works: press to grab, press again to let go)</li>
             <li>VR: hold the trigger and pull/push to drag the building — a short hand movement carries it a long way, and your height never changes</li>
           </ul>
@@ -2221,8 +2221,12 @@
           // squeeze trigger: held means dragging, up means stop.
           vrWorldDragHold(hand, vrIndexTriggerDown(gp));
           if (src.handedness === "right") {
-            turnX = sx;
-            rightY = sy;
+            // right thumbstick movement REMOVED (Rodrigo, Dec 12):
+            // its axes are read but deliberately unused, so the
+            // right stick neither turns the rig nor glides it —
+            // visitors new to VR do not start moving by accident.
+            // The right controller's buttons and triggers are read
+            // above and keep their jobs (viewpoints, grab, drag).
           } else if (src.handedness === "left") {
             if (Math.abs(sx) > 0.12 || Math.abs(sy) > 0.12) {
               moveX = sx; moveY = sy; leftActive = true;
@@ -2233,9 +2237,6 @@
             if (!leftActive && !moveX && !moveY) { moveX = sx; moveY = sy; }
           }
         }
-        // as before: with the left stick idle, the right stick's
-        // up/down also glides forward/back
-        if (!leftActive && !moveX && !moveY) moveY = rightY;
         // viewpoint jumps from the controller buttons: instant (no
         // screen fade — there is no 2D screen inside the headset),
         // wrapping around the list at both ends

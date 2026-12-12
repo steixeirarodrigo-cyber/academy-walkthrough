@@ -305,7 +305,7 @@
           <summary>VR controls</summary>
           <ul class="keys">
             <li><span><kbd>B</kbd> / <kbd>A</kbd></span> on the right controller: next / previous viewpoint (<kbd>Y</kbd> / <kbd>X</kbd> on the left) — each controller's top shows its own buttons</li>
-            <li><span><kbd>Sticks</kbd></span> left stick moves; the right stick is disabled, so nobody starts turning by accident</li>
+            <li><span><kbd>Sticks</kbd></span> left stick moves; the right stick starts off — click it (press it down) to switch it on or off</li>
             <li><span><kbd>Trigger</kbd></span> beside either conveyor: hold the trigger underneath the controller down to hold a part — let go of the trigger to drop it (the <kbd>A</kbd> button also works: press to grab, press again to let go)</li>
             <li>VR: hold the trigger and pull/push to drag the building — a short hand movement carries it a long way, and your height never changes</li>
           </ul>
@@ -2037,6 +2037,13 @@
       // controller; X and Y sit in the same two spots on the left
       // controller and do the same job there.
       var vrFacePrev = {};
+      // Right thumbstick on/off (Rodrigo, Dec 12): the right stick
+      // starts DISABLED, so visitors new to VR never turn or glide
+      // by accident; clicking the right stick — pressing it
+      // straight down, as a button — toggles it on or off. The
+      // left stick (glide) is unaffected.
+      var vrRightStickOn = false;
+      var vrStickClickPrev = false;
       // Which gamepad.buttons entries the face buttons are depends
       // on the layout the browser reports, and Quest-class browsers
       // report two: the spec xr-standard layout keeps a placeholder
@@ -2057,6 +2064,15 @@
         var b = btns[idx];
         if (!b) return false;
         return !!(b.pressed || (typeof b.value === "number" && b.value > 0.55));
+      }
+      // The thumbstick CLICK — pressing the stick itself straight
+      // down, as a button. In the spec xr-standard layout it is
+      // buttons[3]; in the compact 5-button layout the touchpad
+      // placeholder is gone, so it shifts to buttons[2] — the same
+      // shift vrFaceDown applies to the face buttons.
+      function vrStickClickDown(gp) {
+        var btns = gp.buttons || [];
+        return vrButtonIsDown(btns[btns.length === 5 ? 2 : 3]);
       }
       // The trigger UNDERNEATH the controller — the grip/squeeze
       // trigger the middle finger pulls (Rodrigo, Dec 4: grabbing
@@ -2221,12 +2237,19 @@
           // squeeze trigger: held means dragging, up means stop.
           vrWorldDragHold(hand, vrIndexTriggerDown(gp));
           if (src.handedness === "right") {
-            // right thumbstick movement REMOVED (Rodrigo, Dec 12):
-            // its axes are read but deliberately unused, so the
-            // right stick neither turns the rig nor glides it —
-            // visitors new to VR do not start moving by accident.
-            // The right controller's buttons and triggers are read
-            // above and keep their jobs (viewpoints, grab, drag).
+            // the stick click toggles the right stick on/off —
+            // edge detection, so one press fires exactly one
+            // toggle. While the stick is off, its axes are
+            // ignored entirely: no turn, no forward/back glide.
+            // The right controller's other buttons and triggers
+            // are read above and keep their jobs either way.
+            var stickClick = vrStickClickDown(gp);
+            if (stickClick && !vrStickClickPrev) vrRightStickOn = !vrRightStickOn;
+            vrStickClickPrev = stickClick;
+            if (vrRightStickOn) {
+              turnX = sx;
+              rightY = sy;
+            }
           } else if (src.handedness === "left") {
             if (Math.abs(sx) > 0.12 || Math.abs(sy) > 0.12) {
               moveX = sx; moveY = sy; leftActive = true;
@@ -2237,6 +2260,10 @@
             if (!leftActive && !moveX && !moveY) { moveX = sx; moveY = sy; }
           }
         }
+        // with the left stick idle, the right stick's up/down also
+        // glides forward/back — only while the right stick is on
+        // (rightY stays 0 while it is off)
+        if (!leftActive && !moveX && !moveY) moveY = rightY;
         // viewpoint jumps from the controller buttons: instant (no
         // screen fade — there is no 2D screen inside the headset),
         // wrapping around the list at both ends

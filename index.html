@@ -325,7 +325,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands15</p>
+        <p class="alt" id="buildTag">Version: hands16</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -335,8 +335,10 @@
       <button type="button" data-vp="0" aria-pressed="false">Lobby</button>
       <button type="button" data-vp="1" aria-pressed="false">Showroom</button>
       <button type="button" data-vp="2" aria-pressed="false">Training Center</button>
-      <button type="button" data-vp="3" aria-pressed="false">Collaboration Space</button>
-      <button type="button" data-vp="4" aria-pressed="false">Projects &amp; Acceleration</button>
+      <button type="button" data-vp="3" aria-pressed="false">Conference Center</button>
+      <button type="button" data-vp="4" aria-pressed="false">Modular Cell</button>
+      <button type="button" data-vp="5" aria-pressed="false">Projects Area</button>
+      <button type="button" data-vp="6" aria-pressed="false">3D Print</button>
     </nav>
 
     <div id="fade" aria-hidden="true"></div>
@@ -1262,8 +1264,16 @@
           var palm = new THREE.Mesh(vrHandPalmGeo, vrHandPalmMat);
           palm.visible = false;
           space.add(palm);
+          // hands16: the fist grab's hold point — a bare scene
+          // object the grab code parks on the palm's world
+          // transform each frame (see vrHandGrabTick); a held
+          // part's heldEntry points at it exactly like a
+          // controller entry points at its grip space
+          var grabAnchor = new THREE.Object3D();
+          scene.add(grabAnchor);
           var entry = {
             space: space, palm: palm, palmGeoBuilt: false,
+            grabAnchor: grabAnchor,
             handedness: null, tracked: false, pinching: false,
             // hands4: pinch-hold state — pinchT0 is when the
             // current tracked hold began (0 = not counting);
@@ -1488,6 +1498,129 @@
         en.segs = made;
         en.segsBuilt = true;
       }
+      // hands16: fist grab (Rodrigo, Dec 13, 2026 — "Quando eu
+      // fechar a mão quero segurar a peça"): in hand-tracking
+      // mode, closing the hand into a fist with a loose sorting
+      // piece within VR_HAND_GRAB_REACH of the palm TAKES the
+      // piece; it follows the palm while the fist stays closed;
+      // opening the hand lets it go where it is, through the
+      // same release paths the controller grabs use (releasePart
+      // / releaseOvalPart: it falls, and lands back on the belt,
+      // in a tote, back on the loop, or on the floor, exactly
+      // like a controller-dropped piece). Loop safety comes from
+      // the stations' own rules, unchanged: only pieces in a
+      // loose state can be taken (belt parts riding the belt or
+      // resting on the floor, oval parts riding the loop or
+      // resting on the floor — the sorter already lets go of a
+      // claimed belt part when a visitor takes it, and the oval
+      // loop's spacing only reads parts still on the loop), the
+      // loader's in-flight part (state "loader") and the
+      // sorter's staged / held parts are never candidates, and a
+      // taken part's claimed / staged flags are cleared, exactly
+      // as vrTryGrab does. The source tote's stocked props are
+      // lightweight records, not belt parts: taking one promotes
+      // it into a real belt part (the loader restocks the tote
+      // when it runs empty, as it already does) — but never the
+      // prop the loader is currently reaching for (loaderAnim
+      // .prop), which the loader owns outright. While a piece is
+      // held, the fist-pull turn is disabled for that hand (the
+      // caller skips it); the pinch jump is untouched — a pinch
+      // forces the fist off above, which releases the piece
+      // first, then counts down as always.
+      var VR_HAND_GRAB_REACH = 0.35;
+      var vrGrabV = new THREE.Vector3();
+      var vrGrabQ = new THREE.Quaternion();
+      // the part this hand holds BY FIST, if any (vrFindHeld
+      // finds any hold of this hand; the via keeps the fist's
+      // hold distinct from a controller's on the same side)
+      function vrHandFistHeld(en) {
+        if (en.handedness !== "left" && en.handedness !== "right") return null;
+        var h = vrFindHeld(en.handedness);
+        return (h && h.p.heldVia === "fist") ? h : null;
+      }
+      function vrHandReleaseFist(en) {
+        var held = vrHandFistHeld(en);
+        if (!held) return;
+        if (held.loop) releaseOvalPart(held.p); else releasePart(held.p);
+      }
+      // take the nearest loose piece within reach of the palm —
+      // the controller grab's rules (vrTryGrab) with the palm as
+      // the reach point and the tote props included
+      function vrHandTryGrab(en) {
+        en.palm.getWorldPosition(vrGrabV);
+        var best = null, bestD = VR_HAND_GRAB_REACH, bestProp = false;
+        var i, p, c, dx, dy, dz, d;
+        for (i = 0; i < beltParts.length; i++) {
+          p = beltParts[i];
+          if (p.state !== "belt" && p.state !== "floor") continue;
+          c = p.group.position;
+          dx = c.x - vrGrabV.x; dy = (c.y + p.h / 2) - vrGrabV.y; dz = c.z - vrGrabV.z;
+          d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (d < bestD) { bestD = d; best = p; bestProp = false; }
+        }
+        for (i = 0; i < ovalParts.length; i++) {
+          p = ovalParts[i];
+          if (p.state !== "loop" && p.state !== "floor") continue;
+          c = p.group.position;
+          dx = c.x - vrGrabV.x; dy = (c.y + p.h / 2) - vrGrabV.y; dz = c.z - vrGrabV.z;
+          d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (d < bestD) { bestD = d; best = p; bestProp = false; }
+        }
+        for (i = 0; i < srcProps.length; i++) {
+          p = srcProps[i];
+          if (loaderAnim.prop === p) continue;
+          c = p.group.position;
+          dx = c.x - vrGrabV.x; dy = (c.y + p.h / 2) - vrGrabV.y; dz = c.z - vrGrabV.z;
+          d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (d < bestD) { bestD = d; best = p; bestProp = true; }
+        }
+        if (!best) return false;
+        if (bestProp) {
+          // promote the tote prop into a real belt part (same
+          // fields a born belt part carries); the tote restocks
+          // itself when it runs empty
+          srcProps.splice(srcProps.indexOf(best), 1);
+          best = { group: best.group, h: best.h, tpl: best.tpl,
+            state: "held", s: 0, xJit: 0, yaw: 0, claimed: false,
+            staged: false, vy: 0, slot: null,
+            carryOffset: new THREE.Vector3(),
+            heldBy: null, heldEntry: null, heldVia: null };
+          beltParts.push(best);
+        }
+        best.state = "held";
+        best.heldBy = en.handedness;
+        best.heldEntry = { grip: en.grabAnchor };
+        best.heldVia = "fist";
+        best.claimed = false;
+        best.staged = false;
+        return true;
+      }
+      // per-frame fist-grab bookkeeping for one hand; returns
+      // true while the hand holds a piece (the caller then skips
+      // the fist-pull turn for this hand). en.fist already reads
+      // false whenever the hand is pinching or the visibility
+      // gate fails, so a pinch, an unseen hand and an opened
+      // hand all release through the same line.
+      function vrHandGrabTick(en) {
+        if (en.handedness !== "left" && en.handedness !== "right") return false;
+        // the anchor rides the palm's world transform, so the
+        // stations' held-follow (which reads heldEntry.grip's
+        // world pose) carries the piece with the hand
+        if (en.palm.visible) {
+          en.palm.getWorldPosition(vrGrabV);
+          en.grabAnchor.position.copy(vrGrabV);
+          en.palm.getWorldQuaternion(vrGrabQ);
+          en.grabAnchor.quaternion.copy(vrGrabQ);
+        }
+        var held = vrHandFistHeld(en);
+        if (en.fist) {
+          if (!held && en.palm.visible && vrHandTryGrab(en)) held = vrHandFistHeld(en);
+        } else if (held) {
+          vrHandReleaseFist(en);
+          held = null;
+        }
+        return !!held;
+      }
       function updateVRRealHands(now) {
         // hands10: the destination label's text for this frame,
         // set by whichever hand is mid pinch-hold (below); the
@@ -1512,7 +1645,13 @@
           // every other VR input here lives with.)
           var trackedNow = !!(en.space.visible && wrist && wrist.visible);
           en.tracked = trackedNow;
-          if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.gateSig = null; en.gateSame = 0; }
+          if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.gateSig = null; en.gateSame = 0;
+            // hands16: a hand that vanishes mid-hold lets its
+            // piece go where it is (the stations' own release
+            // paths settle it); guarded for the hand-module
+            // mock, which has no stations
+            if (typeof beltParts !== "undefined") vrHandReleaseFist(en);
+          }
           if (trackedNow) {
             // smoothed joint positions (visual only): a short
             // lerp takes the camera-tracking shimmer out of the
@@ -1647,7 +1786,16 @@
             if (fistNow !== null) {
               en.fist = fistNow;
             }
-            if (en.fist && wrist) {
+            // hands16: the fist grab runs on the same fist the
+            // turn reads — a closed hand first takes any loose
+            // piece within reach of the palm, and while it holds
+            // one the pull-turn below is skipped for this hand
+            // (the fist is busy holding, not steering); with no
+            // piece in reach the turn works exactly as before.
+            // Guarded for the hand-module mock, which has no
+            // stations to grab from.
+            var fistHolding = (typeof beltParts !== "undefined") ? vrHandGrabTick(en) : false;
+            if (en.fist && wrist && !fistHolding) {
               if (!en.fistAnchored) {
                 en.fistAnchor.copy(wrist.position);
                 en.fistAnchored = true;
@@ -1834,57 +1982,50 @@
       var player = { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, pitch: 0 };
 
       /* ================= viewpoints ==================================
-         The five defined viewpoints (Rodrigo, Dec 4): click a button
-         (or press 1–5) and the viewer is taken to that exact spot,
-         facing that exact direction — in Walk mode and in VR alike.
-         Each yaw was computed from its position toward its subject:
-         1 Lobby: the spawn corner of the Lobby, facing Matt.
-         2 Showroom: just south-east of the dog's patrol stretch in
-           the Lobby (dog home ≈ X -6.3, Z 0; it walks east and turns
-           there), close enough to watch it walk and turn.
-         3 Training Center: OUTSIDE the training room, out in the
-           open corridor north-west of it, near the short belt
-           conveyor station (≈ X -9.5, Z 0.8–3.8) and the people
-           standing by it — well clear of the room's front wall, yet
-           still lined up on that wall's wide opening (the sightline
-           crosses the wall at ≈ X -12.2, inside the opening), facing
-           the presenting Matt (≈ X -9.45, Z -12.75) through the
-           opening, with the Chapter 8 slides board behind him.
-           (The first spot, east of the room's east wall, landed
-           inside the café and was moved out; the second hugged the
-           front wall and was moved north-west into the corridor at
-           the spot Rodrigo marked, Dec 4.)
-         4 Collaboration Space: on the open corridor BETWEEN
-           Manufacturing (west) and the Training Center (east),
-           standing IN FRONT OF the Collaboration space — the
-           glass-walled area of long shared tables (X ≈ -27.5…-15.7,
-           Z ≈ -12.5…-5.6, its glass front wall at Z ≈ -4.8) —
-           facing due south (yaw 0) straight at the centre of that
-           space (≈ X -21.6, Z -9.1), through the glass. The spot
-           is measured clear floor with open floor on every side
-           (the one corridor kiosk stands ~2 m east, clear of the
-           sightline), so the visitor walks away freely.
-         5 Projects & Acceleration: on the big open floor NORTH of the
-           robot-arms conveyor cell in Manufacturing, across the
-           green floor line (Z ≈ -4.27) from the cell and roughly
-           level in X with the Training Center spot, facing
-           south-west so both yellow FANUC arms (≈ X -47.2, Z -4.1
-           and Z -8.8) work in frame across the oval conveyor. Open
-           floor on every side — the visitor walks away freely.
-           (The first spot sat in a pocket inside the conveyor zone
-           with no way out; the second stood south of the cell, east
-           of the modular stations; Rodrigo marked this spot across
-           the green line, Dec 4.)
-           (Order note, Dec 4: the tour runs sequentially — Lobby,
-           Showroom, Training Center, Collaboration Space, then the
-           factory — so Collaboration Space is stop 4 and Projects &
-           Acceleration, the factory point, is stop 5, last.) */
+         Viewpoints v2 (Rodrigo, Dec 13, 2026 — defined one by one
+         on the v45 overview planta, SETTINGS.md "Viewpoints v2";
+         hands16): seven stops in tour order — click a button (or
+         press 1-7) and the viewer is taken to that exact spot,
+         facing that exact direction, in Walk mode and VR alike.
+         Positions are his marks converted to world coordinates;
+         every spot was verified clear floor with the page's own
+         collision test. Each yaw aims at its named subject:
+         1 Lobby: the MIDDLE of the Lobby room (the far-east top
+           room; the spawn corner SPAWN stays the R / VR spawn,
+           but this stop stands at the room's centre, computed
+           from the model's collision map: free floor X 4.25..12.0
+           by Z -13.15..-4.9). Facing keeps the spawn yaw — into
+           the room, toward the desk and the south opening.
+         2 Showroom: east floor by the white showroom cells,
+           facing SOUTH at the displays (aimed at their centroid
+           ~(6.28, 2.52)).
+         3 Training Center: center-right floor by the black
+           equipment stand, facing the Spot robot at its home
+           (-6.29, 0) (dog home per the patrol code).
+         4 Conference Center: center open floor, facing NORTH
+           (yaw 0) toward the enclosed rooms.
+         5 Modular Cell: inside the green zone just north of the
+           belt station's middle, facing WEST at the yellow FANUC
+           arms on the oval conveyor (midpoint ~(-47.2, -6.45)) —
+           a distant watch point, on purpose ("De 5 olha de
+           longe").
+         6 Projects Area: east end of the sorting loop by the
+           yellow forklifts, facing WEST along the whole loop
+           (aimed at the loop centre (-47.08, -6.35)); the fist
+           grab (below) is anchored here, where the pieces pass
+           in front of the visitor.
+         7 3D Print: west lab floor south of the loop, facing
+           NORTH toward the sorting loop (same centre aim).
+         (Order note: 3 and 4 were swapped at Rodrigo's request —
+         Training Center is stop 3, Conference Center stop 4.) */
       var VIEWPOINTS = [
-        { name: "Lobby",                 x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw },
-        { name: "Showroom",              x: -4.9,  z: -2.4,  yaw: 2.712 },
-        { name: "Training Center",       x: -13.6, z: -0.9,  yaw: -0.337 },
-        { name: "Collaboration Space",   x: -21.6, z: -1.6,  yaw: 0 },
-        { name: "Projects & Acceleration", x: -39.2, z: -1.9, yaw: 1.054 }
+        { name: "Lobby",            x: 8.13,   z: -9.15, yaw: 1.974 },
+        { name: "Showroom",         x: 5.29,   z: -2.01, yaw: -2.926 },
+        { name: "Training Center",  x: -13.57, z: -0.96, yaw: -1.702 },
+        { name: "Conference Center", x: -21.98, z: -0.49, yaw: 0 },
+        { name: "Modular Cell",     x: -34.96, z: -1.54, yaw: 1.189 },
+        { name: "Projects Area",    x: -42.06, z: -4.42, yaw: 1.204 },
+        { name: "3D Print",         x: -50.23, z: 2.34,  yaw: -0.348 }
       ];
       var currentViewpoint = 0;
 
@@ -2694,7 +2835,7 @@
           // south wall at Z 5.97, west wall at X -66.13, east wall
           // at X 12.52) gives X -66.13…12.52 x Z -13.78…5.97
           // (78.65 x 19.75 m), centre (-26.81, -3.90). That block
-          // holds all five viewpoints, the Storage racks, the
+          // holds all seven viewpoints, the Storage racks, the
           // north-arm cell and conveyor and the Spot patrol area;
           // the tall shell grid and the open warehouse floor south
           // of the lab's south wall (the model's Z out to 63.7)
@@ -3336,7 +3477,7 @@
         if (k === "r" || k === "R") resetPlayer();
         if (k === "o" || k === "O") (MODE === "orbit" ? startWalk() : startOrbit());
         if (k === "h" || k === "H") toggleMenu();
-        if (k >= "1" && k <= "5") goToViewpoint(Number(k) - 1, false);
+        if (k >= "1" && k <= "7") goToViewpoint(Number(k) - 1, false);
       });
       window.addEventListener("keyup", function (e) {
         var k = e.key;

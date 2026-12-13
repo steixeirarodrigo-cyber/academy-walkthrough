@@ -184,13 +184,6 @@
         font-size: 13.5px; line-height: 1.5; text-align: center; display: none;
       }
       #vrMsg.show { display: block; }
-      #vpReadout {
-        position: fixed; left: 50%; transform: translateX(-50%);
-        top: calc(max(12px, env(safe-area-inset-top)) + 54px); z-index: 30;
-        max-width: min(520px, calc(100vw - 24px)); padding: 10px 14px;
-        font-size: 13.5px; line-height: 1.5; text-align: center; display: none;
-      }
-      #vpReadout.show { display: block; }
       #vpDest {
         position: fixed; left: 50%; transform: translateX(-50%);
         top: max(12px, env(safe-area-inset-top)); z-index: 30;
@@ -332,7 +325,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands13</p>
+        <p class="alt" id="buildTag">Version: hands15</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -376,7 +369,6 @@
     </button>
 
     <div id="vrMsg" class="plate" role="status"></div>
-    <div id="vpReadout" class="plate" role="status"></div>
     <div id="vpDest" class="plate" role="status"></div>
 
     <div id="stick" aria-hidden="true"><div id="stickKnob"></div></div>
@@ -914,8 +906,10 @@
            action), LEFT hand = previous (the A button's) —
            through the very call the buttons make, so the
            landing is the buttons' landing. A small progress
-           ring (the "reloginho") sits at the pinch point and
-           fills while the hold runs; releasing early, or a
+           ring (the "reloginho") sat at the pinch point and
+           filled while the hold ran — hands14 moved the
+           clock onto the destination plate, and the hand
+           carries no ring anymore; releasing early, or a
            tracking dropout, cancels with no jump. Once fired,
            the same held pinch can neither fire nor count down
            again: the fired latch clears only on a release seen
@@ -993,15 +987,120 @@
       // cross-section. Outer dimensions, the knuckle-
       // frame fitting and the runtime scale are unchanged.
       var vrHandPalmGeo = new THREE.RoundedBoxGeometry(1, 1, 1, 5, 0.42);
-      // hands4: the pinch-hold progress ring ("reloginho") —
-      // a faint full circle in the page's pale blue-white plus
-      // VR_RING_SEGS fill arcs in the deeper blue, both unlit
-      // so the clock reads at a glance. Geometry and materials
-      // are built once; per frame the ring is only positioned
-      // at the pinch point, billboarded to face the visitor,
-      // and its arcs toggled by the hold's progress.
+      // hands15: the palm is ONE piece (Rodrigo: "tem
+      // como a palma ser uma peça apenas?"). In hands14
+      // the palm assembly was two pieces — this rounded
+      // box plus the wrist -> thumb-metacarpal capsule
+      // (the thenar mound) fitted between its joints —
+      // and the box's wrist-end corner poked out of the
+      // mound's wrist cap as a small peg (seen in the
+      // OBJ exports). vrHandBuildPalm bakes both into a
+      // single geometry in the palm's own local frame at
+      // a hand's first tracked frame; the per-frame
+      // knuckle-frame fitting then drives the one mesh
+      // exactly as it drove the box alone. The baked
+      // box's wrist end is shortened by this fraction of
+      // its length (knuckle end unmoved), so the corner
+      // stays inside the mound's cap: no peg.
+      var VR_HAND_PALM_TRIM = 0.09;
+      var vrHandM4a = new THREE.Matrix4();
+      var vrHandM4b = new THREE.Matrix4();
+      function vrHandPalmFrame(sim, smm, spm, swr) {
+        // the fitting's frame, factored out so the bake
+        // uses the very frame the per-frame fitting
+        // applies: origin at the fitted centre, the
+        // orthonormal basis (across, normal, wrist ->
+        // knuckles) and the fitted scale (width,
+        // thickness, length) — same formulas, same order
+        var C = new THREE.Vector3().copy(sim).add(smm).add(spm).multiplyScalar(1 / 3);
+        var X = new THREE.Vector3().copy(sim).sub(spm);
+        var Z = new THREE.Vector3().copy(C).sub(swr);
+        if (X.lengthSq() < 1e-8 || Z.lengthSq() < 1e-8) return null;
+        var pwid = X.length() * 1.19;
+        var plen = Z.length() * 1.04;
+        var org = new THREE.Vector3().copy(swr).addScaledVector(Z, 0.47);
+        X.normalize(); Z.normalize();
+        var Y = new THREE.Vector3().crossVectors(Z, X);
+        X = new THREE.Vector3().crossVectors(Y, Z);
+        var m = new THREE.Matrix4().makeBasis(X, Y, Z);
+        return {
+          origin: org,
+          quat: new THREE.Quaternion().setFromRotationMatrix(m),
+          scale: new THREE.Vector3(pwid, Math.min(0.0581, Math.max(0.0330, pwid * 0.522)), plen)
+        };
+      }
+      function vrHandMergeGeos(a, b) {
+        // concatenate two geometries into ONE (position,
+        // normal, uv), no groups: a single draw under a
+        // single material — one piece
+        var ga = a.index ? a.toNonIndexed() : a;
+        var gb = b.index ? b.toNonIndexed() : b;
+        var out = new THREE.BufferGeometry();
+        var names = ["position", "normal", "uv"];
+        for (var n = 0; n < names.length; n++) {
+          var aa = ga.attributes[names[n]], bb = gb.attributes[names[n]];
+          if (!aa || !bb) continue;
+          var arr = new Float32Array(aa.array.length + bb.array.length);
+          arr.set(aa.array, 0);
+          arr.set(bb.array, aa.array.length);
+          out.setAttribute(names[n], new THREE.BufferAttribute(arr, aa.itemSize));
+        }
+        return out;
+      }
+      function vrHandBuildPalm(en) {
+        // bake palm + thenar mound into ONE geometry in
+        // the palm's local frame. Returns false (the
+        // caller retries next frame) when any joint it
+        // needs is missing.
+        var sim = en.smooth["index-finger-metacarpal"];
+        var smm = en.smooth["middle-finger-metacarpal"];
+        var spm = en.smooth["pinky-finger-metacarpal"];
+        var swr = en.smooth["wrist"];
+        var stm = en.smooth["thumb-metacarpal"];
+        if (!sim || !smm || !spm || !swr || !stm) return false;
+        var fr = vrHandPalmFrame(sim, smm, spm, swr);
+        if (!fr) return false;
+        // the box, wrist end shortened by the trim: z
+        // scaled by (1 - trim) and shifted +trim/2, so
+        // the knuckle end keeps its plane and the wrist
+        // end pulls forward, inside the mound's cap
+        var box = vrHandPalmGeo.clone();
+        box.scale(1, 1, 1 - VR_HAND_PALM_TRIM);
+        box.translate(0, 0, VR_HAND_PALM_TRIM / 2);
+        // the mound capsule, built exactly as the old
+        // wrist -> thumb-metacarpal segment was (same
+        // radius formula, fitted between the same two
+        // joints), then carried into the palm's local
+        // frame by the inverse of the fitted transform
+        var ja = vrHandJoint(en, "wrist"), jb = vrHandJoint(en, "thumb-metacarpal");
+        var ra = (ja && ja.jointRadius) || 0.0105;
+        var rb = (jb && jb.jointRadius) || 0.0095;
+        var r = Math.max(0.0078, (ra + rb) * 0.5 * 1.18 * VR_HAND_CHUB);
+        var len = swr.distanceTo(stm);
+        if (len < 0.004) return false;
+        var cap = new THREE.CapsuleGeometry(r, len, 3, 12);
+        vrHandM4a.compose(
+          new THREE.Vector3().copy(swr).add(stm).multiplyScalar(0.5),
+          new THREE.Quaternion().setFromUnitVectors(VR_HAND_UP,
+            new THREE.Vector3().copy(stm).sub(swr).multiplyScalar(1 / len)),
+          new THREE.Vector3(1, 1, 1));
+        cap.applyMatrix4(vrHandM4a);
+        vrHandM4b.compose(fr.origin, fr.quat, fr.scale);
+        vrHandM4b.invert();
+        cap.applyMatrix4(vrHandM4b);
+        en.palm.geometry = vrHandMergeGeos(box, cap);
+        en.palmGeoBuilt = true;
+        return true;
+      }
       var VR_PINCH_HOLD_MS = 1000;
-      var VR_RING_SEGS = 24;
+      // hands14: the pinch-hold progress clock (hands4's
+      // "reloginho") used to be a ring of arcs floating at
+      // the pinch point; Rodrigo asked for it on the
+      // destination plate instead ("o relógio pode ficar
+      // na placa de destino... não precisa olhar para o
+      // relógio na mão"), so the hold's progress is now
+      // drawn on the plate's canvas (see vrPlateDraw) and
+      // the hand carries no ring at all.
       // hands11: the visibility gate (Rodrigo, Dec 13, 2026 —
       // "Pulos apenas quando a mão estiver visível na frente
       // do usuário e ele pinçar por 1 segundo"): a pinch-hold
@@ -1018,45 +1117,32 @@
       var VR_HAND_GATE_MAX_DIST = 1.6;
       var VR_HAND_STALE_FRAMES = 12;
       var VR_HAND_STALE_MS = 200;
-      // hands13: the ring materials also skip the depth
-      // test (Rodrigo, Dec 13, 2026 — "quando eu olho a
-      // parte de cima da palma... o reloginho não aparece.
-      // Ele faz o pulo, mas o reloginho de contagem não"):
-      // the ring sits at the pinch point, and from the back
-      // of the hand the palm and the curled fingers —
-      // opaque meshes that write depth — sit squarely
-      // between the eye and that point (the ring's 17 mm
-      // radius is smaller than the palm's thickness), so
-      // the depth test hid the whole clock from behind
-      // even though the materials were already
-      // double-sided. With the test off, and the ring
-      // meshes rendering late (renderOrder, set where the
-      // ring is built below), the clock draws over the
-      // hand and reads from both sides; its size, position
-      // and clockwise fill are unchanged.
-      var vrRingBgMat = new THREE.MeshBasicMaterial({ color: 0xbdd7ee, transparent: true, opacity: 0.45, toneMapped: false, side: THREE.DoubleSide, depthWrite: false, depthTest: false });
-      var vrRingFillMat = new THREE.MeshBasicMaterial({ color: 0x2f6db3, toneMapped: false, side: THREE.DoubleSide, depthWrite: false, depthTest: false });
-      var vrRingBgGeo = new THREE.RingGeometry(0.0135, 0.017, 40);
-      // hands13: in-scene VR text plates (Rodrigo, Dec 13,
+      // hands13: in-scene VR text plate (Rodrigo, Dec 13,
       // 2026 — "quando eu faço um movimento para pular eu
       // não estou vendo a plaquinha dizendo para onde eu
-      // estou indo"): the #vpDest and #vpReadout plates are
-      // DOM overlays, and the Quest browser does not
-      // composite page DOM over the immersive view — inside
-      // the headset they are simply not there. (He could
-      // see the progress ring, which IS scene geometry, but
-      // never the label.) These twins are canvas-texture
-      // planes parented to the camera — head-locked, top
-      // centre of the view, 1.2 m ahead — carrying the same
-      // two texts: the destination while a pinch-hold
-      // counts down (driven at the end of updateVRRealHands,
-      // beside the DOM plate) and the landing readout for
-      // four seconds after a jump (driven in
-      // updateVpReadout, beside the DOM plate). The DOM
-      // plates keep serving the desktop / mirror view
+      // estou indo"): the #vpDest plate is a DOM overlay,
+      // and the Quest browser does not composite page DOM
+      // over the immersive view — inside the headset it is
+      // simply not there. (He could see the progress ring,
+      // which WAS scene geometry, but never the label.)
+      // This twin is a canvas-texture plane parented to
+      // the camera — head-locked, top centre of the view,
+      // 1.2 m ahead — carrying the destination's name
+      // while a pinch-hold counts down (driven at the end
+      // of updateVRRealHands, beside the DOM plate). The
+      // DOM plate keeps serving the desktop / mirror view
       // exactly as before. The styling matches the DOM
       // .plate: dark translucent ground, hairline light
       // border, near-white text.
+      // hands14: the clock moved onto this plate (Rodrigo:
+      // "o relógio pode ficar na placa de destino... não
+      // precisa olhar para o relógio na mão") — vrPlateDraw
+      // draws the hold's progress as a ring on the canvas,
+      // beside the name; the name stands alone, with no
+      // arrow (Rodrigo: "pode tirar a setinha. Deixe
+      // apenas o nome do destino"). The landing readout
+      // plate (hands7's diagnostic — DOM + in-scene) is
+      // gone entirely: the jumps are confirmed good.
       function vrMakeTextPlate(w, h, cw, ch) {
         var cv = document.createElement("canvas");
         cv.width = cw; cv.height = ch;
@@ -1069,11 +1155,19 @@
         ms.frustumCulled = false;
         ms.visible = false;
         camera.add(ms);
-        return { mesh: ms, cv: cv, ctx: cv.getContext("2d"), tx: tx, text: null };
+        return { mesh: ms, cv: cv, ctx: cv.getContext("2d"), tx: tx, text: null, key: null, prog: null };
       }
-      function vrPlateDraw(P, text) {
-        if (P.text !== text) {
+      function vrPlateDraw(P, text, prog) {
+        // hands14: prog is the pinch-hold's progress (0..1),
+        // or null for no clock. It is quantized to 1/96
+        // steps for the redraw cache and recorded on the
+        // plate (P.prog) exactly as drawn.
+        var pq = (typeof prog === "number") ? Math.round(prog * 96) / 96 : null;
+        var key = text + "|" + pq;
+        if (P.key !== key) {
+          P.key = key;
           P.text = text;
+          P.prog = pq;
           var g = P.ctx, W = P.cv.width, H = P.cv.height;
           g.clearRect(0, 0, W, H);
           if (text) {
@@ -1085,17 +1179,38 @@
             g.lineWidth = 3;
             g.strokeStyle = "rgba(255, 255, 255, 0.28)";
             g.stroke();
+            // the clock (hands14): a ring on the plate's
+            // left, in the old reloginho's own colours — a
+            // faint full circle with the elapsed fraction
+            // drawn over it in the deeper blue, clockwise
+            // from the top; the name stands to its right
+            var tx0 = 48;
+            if (pq !== null) {
+              var rr = H / 2 - 34, cx = rr + 43, cy = H / 2;
+              g.beginPath();
+              g.arc(cx, cy, rr, 0, Math.PI * 2);
+              g.lineWidth = 26;
+              g.strokeStyle = "rgba(189, 215, 238, 0.45)";
+              g.stroke();
+              if (pq > 0) {
+                g.beginPath();
+                g.arc(cx, cy, rr, -Math.PI / 2, -Math.PI / 2 + pq * Math.PI * 2);
+                g.strokeStyle = "#2f6db3";
+                g.stroke();
+              }
+              tx0 = cx + rr + 44;
+            }
             var fs = Math.floor(H * 0.42);
             g.font = "600 " + fs + "px system-ui, 'Segoe UI', Roboto, sans-serif";
-            var tw = g.measureText(text).width;
-            if (tw > W - 96) {
-              fs = Math.max(20, Math.floor(fs * (W - 96) / tw));
+            var tw = g.measureText(text).width, maxW = W - tx0 - 48;
+            if (tw > maxW) {
+              fs = Math.max(20, Math.floor(fs * maxW / tw));
               g.font = "600 " + fs + "px system-ui, 'Segoe UI', Roboto, sans-serif";
             }
             g.fillStyle = "#eaf2f8";
             g.textAlign = "center";
             g.textBaseline = "middle";
-            g.fillText(text, W / 2, H / 2 + 2);
+            g.fillText(text, tx0 + (W - tx0) / 2, H / 2 + 2);
             P.tx.needsUpdate = true;
           }
         }
@@ -1103,8 +1218,6 @@
       }
       var vrDestPlate = vrMakeTextPlate(0.52, 0.13, 1024, 256);
       vrDestPlate.mesh.position.set(0, 0.315, -1.2);
-      var vrReadoutPlate = vrMakeTextPlate(0.80, 0.15, 1600, 300);
-      vrReadoutPlate.mesh.position.set(0, 0.16, -1.2);
       // hands4: finger plumpness — the WebXR joint radii read
       // thin on the Quest ("os dedinhos estão muito fininhos"),
       // so every capsule radius is scaled by this (the
@@ -1125,9 +1238,10 @@
       // positions, taper and the palm are untouched.
       var VR_HAND_CHUB = 1.15;
       // finger chains, base -> tip; a capsule joins every
-      // consecutive pair, plus wrist -> thumb-metacarpal for
-      // the thumb mound (the palm volume covers the other
-      // wrist -> metacarpal spans)
+      // consecutive pair (the palm volume covers the
+      // wrist -> metacarpal spans; hands15: the wrist ->
+      // thumb-metacarpal span is baked into the one-piece
+      // palm as its thenar mound — see vrHandBuildPalm)
       var VR_HAND_CHAINS = [
         ["thumb-metacarpal", "thumb-phalanx-proximal", "thumb-phalanx-distal", "thumb-tip"],
         ["index-finger-metacarpal", "index-finger-phalanx-proximal", "index-finger-phalanx-intermediate", "index-finger-phalanx-distal", "index-finger-tip"],
@@ -1148,32 +1262,8 @@
           var palm = new THREE.Mesh(vrHandPalmGeo, vrHandPalmMat);
           palm.visible = false;
           space.add(palm);
-          // the reloginho: background circle + one fill arc
-          // per segment, starting at the top and proceeding
-          // clockwise like a clock (theta measured from +Y,
-          // decreasing); arcs start hidden and are lit by
-          // progress in updateVRRealHands
-          var ring = new THREE.Group();
-          ring.visible = false;
-          ring.add(new THREE.Mesh(vrRingBgGeo, vrRingBgMat));
-          var ringSegs = [];
-          for (var rk = 0; rk < VR_RING_SEGS; rk++) {
-            var rstep = Math.PI * 2 / VR_RING_SEGS;
-            var rm = new THREE.Mesh(
-              new THREE.RingGeometry(0.0135, 0.017, 1, 1, Math.PI / 2 - (rk + 1) * rstep, rstep * 0.92),
-              vrRingFillMat);
-            rm.visible = false;
-            ring.add(rm);
-            ringSegs.push(rm);
-          }
-          // hands13: the ring draws after the hand itself —
-          // with the depth test off (see the material
-          // definitions) that keeps the clock readable from
-          // the back of the hand as well as the palm side
-          ring.traverse(function (ro) { ro.renderOrder = 20; });
-          space.add(ring);
           var entry = {
-            space: space, palm: palm, ring: ring, ringSegs: ringSegs,
+            space: space, palm: palm, palmGeoBuilt: false,
             handedness: null, tracked: false, pinching: false,
             // hands4: pinch-hold state — pinchT0 is when the
             // current tracked hold began (0 = not counting);
@@ -1219,7 +1309,6 @@
               en.gateSame = 0;
               en.fist = false;
               en.fistAnchored = false;
-              en.ring.visible = false;
             });
           })(entry);
           vrRealHands.push(entry);
@@ -1367,10 +1456,15 @@
       // exists.
       function vrHandBuildSegs(en) {
         var made = [];
-        for (var c = -1; c < VR_HAND_CHAINS.length; c++) {
+        // hands15: the wrist -> thumb-metacarpal span is
+        // no longer a separate capsule segment — it is
+        // baked into the one-piece palm (vrHandBuildPalm);
+        // if the bake cannot run yet, abort and retry
+        // next frame, exactly as for a missing joint below
+        if (!en.palmGeoBuilt && !vrHandBuildPalm(en)) return;
+        for (var c = 0; c < VR_HAND_CHAINS.length; c++) {
           var pairs = [];
-          if (c < 0) pairs.push(["wrist", "thumb-metacarpal"]);
-          else {
+          {
             var ch = VR_HAND_CHAINS[c];
             for (var k = 0; k + 1 < ch.length; k++) pairs.push([ch[k], ch[k + 1]]);
           }
@@ -1381,7 +1475,7 @@
             var ja = vrHandJoint(en, a), jb = vrHandJoint(en, b);
             var ra = (ja && ja.jointRadius) || 0.0105;
             var rb = (jb && jb.jointRadius) || 0.0095;
-            var taper = c < 0 ? 1.18 : VR_HAND_SEG_TAPER[Math.min(p, VR_HAND_SEG_TAPER.length - 1)];
+            var taper = VR_HAND_SEG_TAPER[Math.min(p, VR_HAND_SEG_TAPER.length - 1)];
             var r = Math.max(0.0078, (ra + rb) * 0.5 * taper * VR_HAND_CHUB);
             var len = pa.distanceTo(pb);
             if (len < 0.004) return;
@@ -1399,7 +1493,10 @@
         // set by whichever hand is mid pinch-hold (below); the
         // plate at the top of the view shows it exactly while a
         // hold counts down and is cleared at the end of the pass
+        // hands14: destProg is that hold's progress (0..1),
+        // drawn as the clock on the plate itself
         var destTxt = null;
+        var destProg = null;
         // hands11: snapshot the head pose for this pass's
         // gates (see vrGateHeadPos, above vrHandGateOk)
         vrGateHeadPos.copy(camera.position);
@@ -1415,7 +1512,7 @@
           // every other VR input here lives with.)
           var trackedNow = !!(en.space.visible && wrist && wrist.visible);
           en.tracked = trackedNow;
-          if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.ring.visible = false; en.gateSig = null; en.gateSame = 0; }
+          if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.gateSig = null; en.gateSame = 0; }
           if (trackedNow) {
             // smoothed joint positions (visual only): a short
             // lerp takes the camera-tracking shimmer out of the
@@ -1573,7 +1670,7 @@
             } else en.fistAnchored = false;
           }
           var side = en.handedness;
-          if (side !== "left" && side !== "right") { en.pinchT0 = 0; en.ring.visible = false; continue; }
+          if (side !== "left" && side !== "right") { en.pinchT0 = 0; continue; }
           // a pinch release seen while tracked re-arms the
           // hold — and is the ONLY thing that clears the fired
           // latch (a tracking dropout, handled at the top of
@@ -1599,63 +1696,48 @@
           if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock) {
             if (!en.pinchT0) en.pinchT0 = now;
             holdP = (now - en.pinchT0) / VR_PINCH_HOLD_MS;
+            // the viewpoint this hold jumps to (right pinch =
+            // next, left pinch = previous), named on the
+            // plate for the whole countdown
+            var destIdx = side === "right" ?
+              (currentViewpoint + 1) % VIEWPOINTS.length :
+              (currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length;
             if (holdP >= 1) {
               en.pinchFired = true;
               en.pinchT0 = 0;
-              // hands13: holdP stays 1 for this frame's ring
-              // pass below, so the clock shows the completed
-              // circle (24/24 arcs — fill = elapsed /
-              // VR_PINCH_HOLD_MS = 1) on the very frame the
-              // jump fires. Zeroing it here (the hands4-12
-              // code) hid the ring on the fire frame, so the
-              // fullest clock the visitor ever saw was the
-              // frame before it — and with each arc spanning
-              // 0.92 of its step, at the Quest's frame rate
-              // that read as a clock stuck near three
-              // quarters and never completing (Rodrigo:
-              // "ele está indo até 75% mais ou menos"). The
-              // next frame hides the ring as before:
-              // pinchFired skips the countdown, so holdP is
-              // 0 again.
+              // hands14: the plate shows the destination's
+              // name with the clock COMPLETE (progress 1) on
+              // the very frame the jump fires — the hands13
+              // calibration, carried over when the clock
+              // moved from the hand to the plate. The next
+              // frame clears the plate as before: pinchFired
+              // skips the countdown, so neither destTxt nor
+              // destProg is set again.
               holdP = 1;
-              if (side === "right") goToViewpoint((currentViewpoint + 1) % VIEWPOINTS.length, true);
-              else goToViewpoint((currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length, true);
+              destTxt = VIEWPOINTS[destIdx].name;
+              destProg = 1;
+              goToViewpoint(destIdx, true);
             } else {
-              // hands10: while the ring fills, the top-of-view
-              // plate names the viewpoint this hold is about to
-              // jump to (right pinch = next, left = previous)
-              destTxt = "\u2192 " + VIEWPOINTS[side === "right" ?
-                (currentViewpoint + 1) % VIEWPOINTS.length :
-                (currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length].name;
+              // hands10: while the hold counts down, the
+              // top-of-view plate names the viewpoint this
+              // hold is about to jump to. hands14: the name
+              // stands alone (no arrow — Rodrigo: "pode
+              // tirar a setinha") and the plate carries the
+              // clock beside it (destProg, drawn by
+              // vrPlateDraw), so the visitor watches the
+              // plate, never the hand.
+              destTxt = VIEWPOINTS[destIdx].name;
+              destProg = holdP;
             }
           }
-          // the reloginho: while the countdown runs, the ring
-          // sits at the pinch point (the midpoint of the thumb
-          // and index fingertips, raw poses), billboarded to
-          // face the visitor, with the lit arcs showing the
-          // elapsed fraction of the hold (fill = elapsed /
-          // VR_PINCH_HOLD_MS). On the fire frame it shows the
-          // completed circle (hands13); on release and on
-          // dropout it is simply hidden (holdP is 0 in those
-          // two).
-          if (holdP > 0 && trackedNow) {
-            var ttJ = vrHandJoint(en, "thumb-tip");
-            var itJ = vrHandJoint(en, "index-finger-tip");
-            if (ttJ && itJ) {
-              en.ring.position.copy(ttJ.position).add(itJ.position).multiplyScalar(0.5);
-              en.space.getWorldQuaternion(vrHandQ1);
-              camera.getWorldQuaternion(vrHandQ2);
-              en.ring.quaternion.copy(vrHandQ1.invert()).multiply(vrHandQ2);
-              var lit = Math.floor(holdP * VR_RING_SEGS);
-              for (var rk2 = 0; rk2 < en.ringSegs.length; rk2++) en.ringSegs[rk2].visible = rk2 < lit;
-              en.ring.visible = true;
-            } else en.ring.visible = false;
-          } else en.ring.visible = false;
         }
         // hands10: the destination plate lives exactly while a
-        // pinch-hold counts down; on the frame the jump fires,
-        // on release and on dropout no hand sets destTxt, so the
-        // plate clears and the landing readout takes over
+        // pinch-hold counts down; on release and on dropout no
+        // hand sets destTxt, so the plate clears. On the fire
+        // frame it shows the name with the clock complete
+        // (hands14) and clears on the next frame — no other
+        // plate follows a jump anymore (the landing readout
+        // is gone).
         if (vpDestEl) {
           if (destTxt) {
             if (vpDestEl.textContent !== destTxt) vpDestEl.textContent = destTxt;
@@ -1664,8 +1746,11 @@
         }
         // hands13: the in-scene twin plate — inside the
         // headset it is the only destination label there is
-        // (the DOM plate never reaches the immersive view)
-        vrPlateDraw(vrDestPlate, renderer.xr.isPresenting ? destTxt : null);
+        // (the DOM plate never reaches the immersive view);
+        // hands14: it also carries the hold's clock
+        vrPlateDraw(vrDestPlate,
+          renderer.xr.isPresenting ? destTxt : null,
+          renderer.xr.isPresenting ? destProg : null);
       }
 
 
@@ -2658,49 +2743,14 @@
       // hands6: scratch vector for the head-compensated VR
       // viewpoint jump in applyViewpoint below
       var vpHeadF = new THREE.Vector3();
-      // hands7: landing readout — after a VR viewpoint jump,
-      // the #vpReadout plate shows the target viewpoint's name
-      // and the LIVE landing error (head world vs the spot, in
-      // metres; facing vs the viewpoint's yaw, in degrees) for
-      // four seconds, updated every frame, so a miss is
-      // measured on the headset instead of guessed at
-      var vpLanding = null;
-      var vpReadoutEl = document.getElementById("vpReadout");
+      // hands14: the landing readout is REMOVED (Rodrigo,
+      // Dec 13, 2026 — "vamos tirar a placa do pouso"): the
+      // hands7 diagnostic (vpLanding, updateVpReadout, the
+      // #vpReadout DOM plate and its in-scene twin) did its
+      // job — the jumps are confirmed good — so no landing
+      // plate is ever shown again. The destination plate
+      // (#vpDest + its in-scene twin) stays.
       var vpDestEl = document.getElementById("vpDest");
-      var vpHeadW = new THREE.Vector3();
-      var vpHeadQ = new THREE.Quaternion();
-      var vpHeadF2 = new THREE.Vector3();
-      function updateVpReadout() {
-        if (!vpReadoutEl) return;
-        if (!vpLanding || !renderer.xr.isPresenting) {
-          vpReadoutEl.classList.remove("show");
-          vrPlateDraw(vrReadoutPlate, null);
-          return;
-        }
-        if (performance.now() - vpLanding.t0 > 4000) {
-          vpLanding = null;
-          vpReadoutEl.classList.remove("show");
-          vrPlateDraw(vrReadoutPlate, null);
-          return;
-        }
-        camera.getWorldPosition(vpHeadW);
-        camera.getWorldQuaternion(vpHeadQ);
-        vpHeadF2.set(0, 0, -1).applyQuaternion(vpHeadQ);
-        var hy = Math.atan2(-vpHeadF2.x, -vpHeadF2.z);
-        var pe = Math.hypot(vpHeadW.x - vpLanding.x, vpHeadW.z - vpLanding.z);
-        var ye = hy - vpLanding.yaw;
-        while (ye > Math.PI) ye -= 2 * Math.PI;
-        while (ye < -Math.PI) ye += 2 * Math.PI;
-        var roTxt = "Landed: " + vpLanding.name +
-          " \u2014 error " + pe.toFixed(2) + " m \u00b7 " +
-          Math.abs(ye * 180 / Math.PI).toFixed(0) + "\u00b0";
-        vpReadoutEl.textContent = roTxt;
-        vpReadoutEl.classList.add("show");
-        // hands13: the in-scene twin — the DOM plate is
-        // invisible inside the headset, so the landing
-        // readout the visitor actually sees is this one
-        vrPlateDraw(vrReadoutPlate, roTxt);
-      }
       function markViewpoint(i) {
         currentViewpoint = i;
         var btns = document.querySelectorAll("#viewBar button[data-vp]");
@@ -2749,7 +2799,6 @@
           rig.position.x = spot.x - (rcy * hx + rsy * hz);
           rig.position.z = spot.z - (-rsy * hx + rcy * hz);
           rig.rotation.set(0, rigYaw, 0);
-          vpLanding = { name: vp.name, x: spot.x, z: spot.z, yaw: vp.yaw, t0: performance.now() };
         }
         camera.position.set(player.x, EYE, player.z);
         camera.rotation.order = "YXZ";
@@ -7859,7 +7908,6 @@
           } else if (MODE === "orbit" && orbit) {
             orbit.update();
           }
-          updateVpReadout();
           renderer.render(scene, camera);
         } catch (err) {
           // keep the loop alive; surface once

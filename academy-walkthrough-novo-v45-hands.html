@@ -332,7 +332,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands11</p>
+        <p class="alt" id="buildTag">Version: hands13</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1018,9 +1018,93 @@
       var VR_HAND_GATE_MAX_DIST = 1.6;
       var VR_HAND_STALE_FRAMES = 12;
       var VR_HAND_STALE_MS = 200;
-      var vrRingBgMat = new THREE.MeshBasicMaterial({ color: 0xbdd7ee, transparent: true, opacity: 0.45, toneMapped: false, side: THREE.DoubleSide, depthWrite: false });
-      var vrRingFillMat = new THREE.MeshBasicMaterial({ color: 0x2f6db3, toneMapped: false, side: THREE.DoubleSide, depthWrite: false });
+      // hands13: the ring materials also skip the depth
+      // test (Rodrigo, Dec 13, 2026 — "quando eu olho a
+      // parte de cima da palma... o reloginho não aparece.
+      // Ele faz o pulo, mas o reloginho de contagem não"):
+      // the ring sits at the pinch point, and from the back
+      // of the hand the palm and the curled fingers —
+      // opaque meshes that write depth — sit squarely
+      // between the eye and that point (the ring's 17 mm
+      // radius is smaller than the palm's thickness), so
+      // the depth test hid the whole clock from behind
+      // even though the materials were already
+      // double-sided. With the test off, and the ring
+      // meshes rendering late (renderOrder, set where the
+      // ring is built below), the clock draws over the
+      // hand and reads from both sides; its size, position
+      // and clockwise fill are unchanged.
+      var vrRingBgMat = new THREE.MeshBasicMaterial({ color: 0xbdd7ee, transparent: true, opacity: 0.45, toneMapped: false, side: THREE.DoubleSide, depthWrite: false, depthTest: false });
+      var vrRingFillMat = new THREE.MeshBasicMaterial({ color: 0x2f6db3, toneMapped: false, side: THREE.DoubleSide, depthWrite: false, depthTest: false });
       var vrRingBgGeo = new THREE.RingGeometry(0.0135, 0.017, 40);
+      // hands13: in-scene VR text plates (Rodrigo, Dec 13,
+      // 2026 — "quando eu faço um movimento para pular eu
+      // não estou vendo a plaquinha dizendo para onde eu
+      // estou indo"): the #vpDest and #vpReadout plates are
+      // DOM overlays, and the Quest browser does not
+      // composite page DOM over the immersive view — inside
+      // the headset they are simply not there. (He could
+      // see the progress ring, which IS scene geometry, but
+      // never the label.) These twins are canvas-texture
+      // planes parented to the camera — head-locked, top
+      // centre of the view, 1.2 m ahead — carrying the same
+      // two texts: the destination while a pinch-hold
+      // counts down (driven at the end of updateVRRealHands,
+      // beside the DOM plate) and the landing readout for
+      // four seconds after a jump (driven in
+      // updateVpReadout, beside the DOM plate). The DOM
+      // plates keep serving the desktop / mirror view
+      // exactly as before. The styling matches the DOM
+      // .plate: dark translucent ground, hairline light
+      // border, near-white text.
+      function vrMakeTextPlate(w, h, cw, ch) {
+        var cv = document.createElement("canvas");
+        cv.width = cw; cv.height = ch;
+        var tx = new THREE.CanvasTexture(cv);
+        if (THREE.SRGBColorSpace) tx.colorSpace = THREE.SRGBColorSpace;
+        var ms = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshBasicMaterial({ map: tx, transparent: true, toneMapped: false, depthTest: false }));
+        ms.renderOrder = 999;
+        ms.frustumCulled = false;
+        ms.visible = false;
+        camera.add(ms);
+        return { mesh: ms, cv: cv, ctx: cv.getContext("2d"), tx: tx, text: null };
+      }
+      function vrPlateDraw(P, text) {
+        if (P.text !== text) {
+          P.text = text;
+          var g = P.ctx, W = P.cv.width, H = P.cv.height;
+          g.clearRect(0, 0, W, H);
+          if (text) {
+            g.beginPath();
+            if (g.roundRect) g.roundRect(3, 3, W - 6, H - 6, 40);
+            else g.rect(3, 3, W - 6, H - 6);
+            g.fillStyle = "rgba(13, 27, 38, 0.88)";
+            g.fill();
+            g.lineWidth = 3;
+            g.strokeStyle = "rgba(255, 255, 255, 0.28)";
+            g.stroke();
+            var fs = Math.floor(H * 0.42);
+            g.font = "600 " + fs + "px system-ui, 'Segoe UI', Roboto, sans-serif";
+            var tw = g.measureText(text).width;
+            if (tw > W - 96) {
+              fs = Math.max(20, Math.floor(fs * (W - 96) / tw));
+              g.font = "600 " + fs + "px system-ui, 'Segoe UI', Roboto, sans-serif";
+            }
+            g.fillStyle = "#eaf2f8";
+            g.textAlign = "center";
+            g.textBaseline = "middle";
+            g.fillText(text, W / 2, H / 2 + 2);
+            P.tx.needsUpdate = true;
+          }
+        }
+        P.mesh.visible = !!text;
+      }
+      var vrDestPlate = vrMakeTextPlate(0.52, 0.13, 1024, 256);
+      vrDestPlate.mesh.position.set(0, 0.315, -1.2);
+      var vrReadoutPlate = vrMakeTextPlate(0.80, 0.15, 1600, 300);
+      vrReadoutPlate.mesh.position.set(0, 0.16, -1.2);
       // hands4: finger plumpness — the WebXR joint radii read
       // thin on the Quest ("os dedinhos estão muito fininhos"),
       // so every capsule radius is scaled by this (the
@@ -1033,7 +1117,13 @@
       // measured the same way): his finger diameter / length is
       // 0.202 vs the v2 construction's 0.255, so the factor
       // scales by 0.79.
-      var VR_HAND_CHUB = 1.03;
+      // hands12: Rodrigo on the Quest (Dec 13, 2026) —
+      // the palm is exactly right and the proportions are
+      // good; the fingers alone go a little chubbier
+      // ("os dedos podem ser um pouco mais gordinhos"):
+      // CHUB 1.03 -> 1.15, ~+12% finger thickness. Lengths,
+      // positions, taper and the palm are untouched.
+      var VR_HAND_CHUB = 1.15;
       // finger chains, base -> tip; a capsule joins every
       // consecutive pair, plus wrist -> thumb-metacarpal for
       // the thumb mound (the palm volume covers the other
@@ -1076,6 +1166,11 @@
             ring.add(rm);
             ringSegs.push(rm);
           }
+          // hands13: the ring draws after the hand itself —
+          // with the depth test off (see the material
+          // definitions) that keeps the clock readable from
+          // the back of the hand as well as the palm side
+          ring.traverse(function (ro) { ro.renderOrder = 20; });
           space.add(ring);
           var entry = {
             space: space, palm: palm, ring: ring, ringSegs: ringSegs,
@@ -1507,7 +1602,22 @@
             if (holdP >= 1) {
               en.pinchFired = true;
               en.pinchT0 = 0;
-              holdP = 0;
+              // hands13: holdP stays 1 for this frame's ring
+              // pass below, so the clock shows the completed
+              // circle (24/24 arcs — fill = elapsed /
+              // VR_PINCH_HOLD_MS = 1) on the very frame the
+              // jump fires. Zeroing it here (the hands4-12
+              // code) hid the ring on the fire frame, so the
+              // fullest clock the visitor ever saw was the
+              // frame before it — and with each arc spanning
+              // 0.92 of its step, at the Quest's frame rate
+              // that read as a clock stuck near three
+              // quarters and never completing (Rodrigo:
+              // "ele está indo até 75% mais ou menos"). The
+              // next frame hides the ring as before:
+              // pinchFired skips the countdown, so holdP is
+              // 0 again.
+              holdP = 1;
               if (side === "right") goToViewpoint((currentViewpoint + 1) % VIEWPOINTS.length, true);
               else goToViewpoint((currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length, true);
             } else {
@@ -1522,10 +1632,12 @@
           // the reloginho: while the countdown runs, the ring
           // sits at the pinch point (the midpoint of the thumb
           // and index fingertips, raw poses), billboarded to
-          // face the visitor, with one arc lit per
-          // VR_RING_SEGS-th of the hold. On fire, on release
-          // and on dropout it is simply hidden (holdP is 0 in
-          // all three).
+          // face the visitor, with the lit arcs showing the
+          // elapsed fraction of the hold (fill = elapsed /
+          // VR_PINCH_HOLD_MS). On the fire frame it shows the
+          // completed circle (hands13); on release and on
+          // dropout it is simply hidden (holdP is 0 in those
+          // two).
           if (holdP > 0 && trackedNow) {
             var ttJ = vrHandJoint(en, "thumb-tip");
             var itJ = vrHandJoint(en, "index-finger-tip");
@@ -1550,6 +1662,10 @@
             vpDestEl.classList.add("show");
           } else vpDestEl.classList.remove("show");
         }
+        // hands13: the in-scene twin plate — inside the
+        // headset it is the only destination label there is
+        // (the DOM plate never reaches the immersive view)
+        vrPlateDraw(vrDestPlate, renderer.xr.isPresenting ? destTxt : null);
       }
 
 
@@ -2558,11 +2674,13 @@
         if (!vpReadoutEl) return;
         if (!vpLanding || !renderer.xr.isPresenting) {
           vpReadoutEl.classList.remove("show");
+          vrPlateDraw(vrReadoutPlate, null);
           return;
         }
         if (performance.now() - vpLanding.t0 > 4000) {
           vpLanding = null;
           vpReadoutEl.classList.remove("show");
+          vrPlateDraw(vrReadoutPlate, null);
           return;
         }
         camera.getWorldPosition(vpHeadW);
@@ -2573,10 +2691,15 @@
         var ye = hy - vpLanding.yaw;
         while (ye > Math.PI) ye -= 2 * Math.PI;
         while (ye < -Math.PI) ye += 2 * Math.PI;
-        vpReadoutEl.textContent = "Landed: " + vpLanding.name +
+        var roTxt = "Landed: " + vpLanding.name +
           " \u2014 error " + pe.toFixed(2) + " m \u00b7 " +
           Math.abs(ye * 180 / Math.PI).toFixed(0) + "\u00b0";
+        vpReadoutEl.textContent = roTxt;
         vpReadoutEl.classList.add("show");
+        // hands13: the in-scene twin — the DOM plate is
+        // invisible inside the headset, so the landing
+        // readout the visitor actually sees is this one
+        vrPlateDraw(vrReadoutPlate, roTxt);
       }
       function markViewpoint(i) {
         currentViewpoint = i;

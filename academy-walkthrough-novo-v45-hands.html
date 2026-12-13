@@ -2327,6 +2327,9 @@
       }
       var fadeEl = document.getElementById("fade");
       var vpBusy = false;
+      // hands6: scratch vector for the head-compensated VR
+      // viewpoint jump in applyViewpoint below
+      var vpHeadF = new THREE.Vector3();
       function markViewpoint(i) {
         currentViewpoint = i;
         var btns = document.querySelectorAll("#viewBar button[data-vp]");
@@ -2342,12 +2345,39 @@
         player.yaw = vp.yaw; player.pitch = 0;
         wheelPending = 0;
         if (MODE !== "walk") setMode("walk");
-        // in VR the same viewpoint moves the rig: same spot, same
-        // facing — the rig's height (reference-space offset) is kept
+        // in VR the same viewpoint moves the rig — but the rig
+        // is not the head: the headset's own pose lives INSIDE
+        // the rig (three.js writes it into the camera's local
+        // position and quaternion every rendered frame), so the
+        // visitor's head sits at rig ∘ head-pose, not at the
+        // rig itself. Setting the rig onto the spot (the code
+        // this replaces) therefore landed the head a full
+        // head-offset away from the viewpoint, facing off by
+        // the head's own turn, whenever the visitor stood away
+        // from the tracking origin or was looking anywhere but
+        // the reference forward when the jump fired — exactly
+        // the pinch-hold case (head turned toward the raised
+        // hand), which is why the pinch "didn't go to the
+        // viewpoint" on the Quest while every synthetic probe,
+        // whose head pose is the identity, landed perfectly;
+        // the A/B buttons share this same call and carried the
+        // same offset, masked because a button press usually
+        // happens facing forward near the origin (hands6 fix,
+        // Dec 13, 2026). So compensate: aim the rig so the HEAD
+        // lands on the spot, facing the viewpoint's way — rig
+        // yaw = viewpoint yaw − head yaw, rig position = spot
+        // − R(rig yaw) · head offset. With the head at the
+        // origin facing forward this reduces to the old values.
+        // The rig's height (reference-space offset) is kept.
         if (renderer.xr.isPresenting) {
-          rig.position.x = spot.x;
-          rig.position.z = spot.z;
-          rig.rotation.set(0, vp.yaw, 0);
+          vpHeadF.set(0, 0, -1).applyQuaternion(camera.quaternion);
+          var headYaw = Math.atan2(-vpHeadF.x, -vpHeadF.z);
+          var rigYaw = vp.yaw - headYaw;
+          var rcy = Math.cos(rigYaw), rsy = Math.sin(rigYaw);
+          var hx = camera.position.x, hz = camera.position.z;
+          rig.position.x = spot.x - (rcy * hx + rsy * hz);
+          rig.position.z = spot.z - (-rsy * hx + rcy * hz);
+          rig.rotation.set(0, rigYaw, 0);
         }
         camera.position.set(player.x, EYE, player.z);
         camera.rotation.order = "YXZ";

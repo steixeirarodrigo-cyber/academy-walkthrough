@@ -309,7 +309,7 @@
             <li><span><kbd>Sticks</kbd></span> left stick moves; the right stick starts off — click it (press it down) to switch it on or off</li>
             <li><span><kbd>Trigger</kbd></span> beside either conveyor: hold the trigger underneath the controller down to hold a part — let go of the trigger to drop it (the <kbd>A</kbd> button also works: press to grab, press again to let go)</li>
             <li>VR: hold the trigger and pull/push to drag the building — a short hand movement carries it a long way, and your height never changes</li>
-            <li><span><kbd>Hands</kbd></span> (Quest hand tracking, no controllers): pinch with the right hand for the next viewpoint, pinch with the left hand for the previous viewpoint — one step per pinch. Make a fist and pull sideways to turn. Controllers keep working as always.</li>
+            <li><span><kbd>Hands</kbd></span> (Quest hand tracking, no controllers): hold a pinch for 1 second — right hand for the next viewpoint, left hand for the previous viewpoint (watch the little ring fill). Make a fist and pull sideways to turn. Controllers keep working as always.</li>
           </ul>
         </details>
         <button id="startBtn" type="button">Start walking</button>
@@ -888,11 +888,29 @@
 
          Gestures (polled in updateVRRealHands, called at the end
          of updateVR each presenting frame) — hands2 revision:
-         - PINCH = one viewpoint step, fired once on the pinch's
-           rising edge: RIGHT hand = next viewpoint (the B
-           button's action), LEFT hand = previous viewpoint (the
-           A button's). Holding a pinch does NOT repeat; it
-           re-arms only when the fingers open.
+         - PINCH-HOLD = one viewpoint step (hands4 revision —
+           Rodrigo, after the hands3 test: the rising-edge pinch
+           could land him somewhere other than the viewpoint,
+           and he asked for a ~1 s hold with a little clock):
+           hold a pinch for VR_PINCH_HOLD_MS and the jump fires
+           — RIGHT hand = next viewpoint (the B button's
+           action), LEFT hand = previous (the A button's) —
+           through the very call the buttons make, so the
+           landing is the buttons' landing. A small progress
+           ring (the "reloginho") sits at the pinch point and
+           fills while the hold runs; releasing early, or a
+           tracking dropout, cancels with no jump. Once fired,
+           the same held pinch can neither fire nor count down
+           again: the fired latch clears only on a release seen
+           while tracked, so a tracking flicker can neither
+           re-fire the jump (the hands3 bug — a one-frame wrist
+           dropout reset the edge guard while three.js kept
+           the pinch latched, and the held pinch stepped again
+           when tracking returned) nor restart the countdown
+           into a second jump. And while a hand is pinching,
+           its fist-turn below is fully disengaged, so the
+           pinching hand can never rotate the rig away from
+           the viewpoint facing the jump just set.
          - FIST-PULL TURN (hands3 addition, Dec 13, 2026 —
            Rodrigo: "virar para direita ou esquerda se eu
            fechar a mão toda e puxar"): while a hand is closed
@@ -930,9 +948,26 @@
       // (MeshStandardMaterial, soft roughness). The palm's
       // material is a shade lighter — the only two-tone on the
       // hand. No flat colours, no coloured fingertips.
-      var vrHandSkinMat = new THREE.MeshStandardMaterial({ color: 0xd9a184, roughness: 0.62, metalness: 0.0 });
-      var vrHandPalmMat = new THREE.MeshStandardMaterial({ color: 0xe2ac8f, roughness: 0.66, metalness: 0.0 });
+      var vrHandSkinMat = new THREE.MeshStandardMaterial({ color: 0xd9a184, roughness: 0.62, metalness: 0.0, transparent: true, opacity: 0.82, depthWrite: true });
+      var vrHandPalmMat = new THREE.MeshStandardMaterial({ color: 0xe2ac8f, roughness: 0.66, metalness: 0.0, transparent: true, opacity: 0.82, depthWrite: true });
       var vrHandPalmGeo = new THREE.RoundedBoxGeometry(1, 1, 1, 2, 0.055);
+      // hands4: the pinch-hold progress ring ("reloginho") —
+      // a faint full circle in the page's pale blue-white plus
+      // VR_RING_SEGS fill arcs in the deeper blue, both unlit
+      // so the clock reads at a glance. Geometry and materials
+      // are built once; per frame the ring is only positioned
+      // at the pinch point, billboarded to face the visitor,
+      // and its arcs toggled by the hold's progress.
+      var VR_PINCH_HOLD_MS = 1000;
+      var VR_RING_SEGS = 24;
+      var vrRingBgMat = new THREE.MeshBasicMaterial({ color: 0xbdd7ee, transparent: true, opacity: 0.45, toneMapped: false, side: THREE.DoubleSide, depthWrite: false });
+      var vrRingFillMat = new THREE.MeshBasicMaterial({ color: 0x2f6db3, toneMapped: false, side: THREE.DoubleSide, depthWrite: false });
+      var vrRingBgGeo = new THREE.RingGeometry(0.0135, 0.017, 40);
+      // hands4: finger plumpness — the WebXR joint radii read
+      // thin on the Quest ("os dedinhos estão muito fininhos"),
+      // so every capsule radius is scaled by this (the
+      // per-segment taper is preserved on top of it)
+      var VR_HAND_CHUB = 1.42;
       // finger chains, base -> tip; a capsule joins every
       // consecutive pair, plus wrist -> thumb-metacarpal for
       // the thumb mound (the palm volume covers the other
@@ -957,10 +992,35 @@
           var palm = new THREE.Mesh(vrHandPalmGeo, vrHandPalmMat);
           palm.visible = false;
           space.add(palm);
+          // the reloginho: background circle + one fill arc
+          // per segment, starting at the top and proceeding
+          // clockwise like a clock (theta measured from +Y,
+          // decreasing); arcs start hidden and are lit by
+          // progress in updateVRRealHands
+          var ring = new THREE.Group();
+          ring.visible = false;
+          ring.add(new THREE.Mesh(vrRingBgGeo, vrRingBgMat));
+          var ringSegs = [];
+          for (var rk = 0; rk < VR_RING_SEGS; rk++) {
+            var rstep = Math.PI * 2 / VR_RING_SEGS;
+            var rm = new THREE.Mesh(
+              new THREE.RingGeometry(0.0135, 0.017, 1, 1, Math.PI / 2 - (rk + 1) * rstep, rstep * 0.92),
+              vrRingFillMat);
+            rm.visible = false;
+            ring.add(rm);
+            ringSegs.push(rm);
+          }
+          space.add(ring);
           var entry = {
-            space: space, palm: palm,
+            space: space, palm: palm, ring: ring, ringSegs: ringSegs,
             handedness: null, tracked: false, pinching: false,
-            pinchWas: false,
+            // hands4: pinch-hold state — pinchT0 is when the
+            // current tracked hold began (0 = not counting);
+            // pinchFired latches once the jump has fired and
+            // clears ONLY on a pinch release seen while tracked,
+            // so a tracking flicker can neither re-fire the
+            // jump nor restart the countdown into a second one
+            pinchT0: 0, pinchFired: false,
             // hands3: fist-pull turn state — fist is the
             // hysteresis-held classifier output; the anchor is
             // the wrist's raw position on the previous fisted
@@ -984,9 +1044,11 @@
             });
             en.space.addEventListener("disconnected", function () {
               en.tracked = false;
-              en.pinchWas = false;
+              en.pinchT0 = 0;
+              en.pinchFired = false;
               en.fist = false;
               en.fistAnchored = false;
+              en.ring.visible = false;
             });
           })(entry);
           vrRealHands.push(entry);
@@ -1006,6 +1068,8 @@
       var vrHandX = new THREE.Vector3();
       var vrHandY = new THREE.Vector3();
       var vrHandM = new THREE.Matrix4();
+      var vrHandQ1 = new THREE.Quaternion();
+      var vrHandQ2 = new THREE.Quaternion();
       var vrHandRight = new THREE.Vector3();
       var vrHandDelta = new THREE.Vector3();
       // fist-pull turn gain (hands3): radians of view yaw per
@@ -1073,7 +1137,7 @@
             var ra = (ja && ja.jointRadius) || 0.0105;
             var rb = (jb && jb.jointRadius) || 0.0095;
             var taper = c < 0 ? 1.18 : VR_HAND_SEG_TAPER[Math.min(p, VR_HAND_SEG_TAPER.length - 1)];
-            var r = Math.max(0.0055, (ra + rb) * 0.5 * taper);
+            var r = Math.max(0.0078, (ra + rb) * 0.5 * taper * VR_HAND_CHUB);
             var len = pa.distanceTo(pb);
             if (len < 0.004) return;
             var mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 3, 12), vrHandSkinMat);
@@ -1097,7 +1161,7 @@
           // every other VR input here lives with.)
           var trackedNow = !!(en.space.visible && wrist && wrist.visible);
           en.tracked = trackedNow;
-          if (!trackedNow) { en.pinchWas = false; en.fist = false; en.fistAnchored = false; }
+          if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.ring.visible = false; }
           if (trackedNow) {
             // smoothed joint positions (visual only): a short
             // lerp takes the camera-tracking shimmer out of the
@@ -1149,7 +1213,7 @@
               vrHandV2.copy(sim).sub(spm);
               vrHandV3.copy(vrHandV1).sub(swr);
               if (vrHandV2.lengthSq() > 1e-8 && vrHandV3.lengthSq() > 1e-8) {
-                var pwid = vrHandV2.length() * 1.08;
+                var pwid = vrHandV2.length() * 1.19;
                 var plen = vrHandV3.length() * 1.04;
                 // centred a touch toward the wrist, so the
                 // volume sits as the back of the hand and does
@@ -1160,7 +1224,7 @@
                 vrHandX.crossVectors(vrHandY, vrHandV3);
                 vrHandM.makeBasis(vrHandX, vrHandY, vrHandV3);
                 en.palm.quaternion.setFromRotationMatrix(vrHandM);
-                en.palm.scale.set(pwid, Math.min(0.028, Math.max(0.017, pwid * 0.27)), plen);
+                en.palm.scale.set(pwid, Math.min(0.037, Math.max(0.021, pwid * 0.33)), plen);
                 en.palm.visible = true;
               } else en.palm.visible = false;
             } else en.palm.visible = false;
@@ -1187,9 +1251,18 @@
           // own). This path never touches the viewpoints — the
           // pinch below keeps that job alone.
           if (trackedNow) {
-            var fistNow = vrHandFistState(en, en.fist);
+            // hands4: while this hand is pinching, its fist
+            // state is forced off outright — not merely blocked
+            // from entering (hands3). A fist latched before the
+            // pinch (its exit needs a fingertip past 0.72 S,
+            // which a pinching hand with tucked fingers may
+            // never reach) otherwise kept integrating wrist
+            // motion into rig.rotation.y through the pinch,
+            // rotating the visitor off the facing the jump had
+            // just set — the buttons have no such second
+            // writer, and now neither does the pinch.
+            var fistNow = en.pinching ? false : vrHandFistState(en, en.fist);
             if (fistNow !== null) {
-              if (fistNow && !en.fist && en.pinching) fistNow = false;
               en.fist = fistNow;
             }
             if (en.fist && wrist) {
@@ -1215,20 +1288,55 @@
             } else en.fistAnchored = false;
           }
           var side = en.handedness;
-          if (side !== "left" && side !== "right") { en.pinchWas = false; continue; }
-          // pinch = ONE viewpoint step, on the pinch's rising
-          // edge only: RIGHT pinch = next viewpoint (the B
-          // button's action), LEFT pinch = previous viewpoint
-          // (the A button's). Holding the pinch does not repeat
-          // — it re-arms only when the fingers open. Hands never
+          if (side !== "left" && side !== "right") { en.pinchT0 = 0; en.ring.visible = false; continue; }
+          // a pinch release seen while tracked re-arms the
+          // hold — and is the ONLY thing that clears the fired
+          // latch (a tracking dropout, handled at the top of
+          // this pass, cancels the countdown but never the
+          // latch)
+          if (trackedNow && !en.pinching) { en.pinchT0 = 0; en.pinchFired = false; }
+          // pinch-hold (hands4): the jump fires only once the
+          // pinch has been held, tracked, for VR_PINCH_HOLD_MS
+          // — and it is the buttons' own call, goToViewpoint
+          // (idx, true), exactly as updateVR makes it for B
+          // (next) and A (previous), so the landing IS the
+          // button landing: same spot, same facing. A quick
+          // pinch released early jumps nothing. Hands never
           // grab the world: there is no pinch-drag (hands2 —
-          // Rodrigo found it far too sensitive); the controllers'
-          // trigger drag is untouched.
-          if (en.pinching && !en.pinchWas) {
-            if (side === "right") goToViewpoint((currentViewpoint + 1) % VIEWPOINTS.length, true);
-            else goToViewpoint((currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length, true);
+          // Rodrigo found it far too sensitive); the
+          // controllers' trigger drag is untouched.
+          var holdP = 0;
+          if (en.pinching && !en.pinchFired) {
+            if (!en.pinchT0) en.pinchT0 = now;
+            holdP = (now - en.pinchT0) / VR_PINCH_HOLD_MS;
+            if (holdP >= 1) {
+              en.pinchFired = true;
+              en.pinchT0 = 0;
+              holdP = 0;
+              if (side === "right") goToViewpoint((currentViewpoint + 1) % VIEWPOINTS.length, true);
+              else goToViewpoint((currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length, true);
+            }
           }
-          en.pinchWas = en.pinching;
+          // the reloginho: while the countdown runs, the ring
+          // sits at the pinch point (the midpoint of the thumb
+          // and index fingertips, raw poses), billboarded to
+          // face the visitor, with one arc lit per
+          // VR_RING_SEGS-th of the hold. On fire, on release
+          // and on dropout it is simply hidden (holdP is 0 in
+          // all three).
+          if (holdP > 0 && trackedNow) {
+            var ttJ = vrHandJoint(en, "thumb-tip");
+            var itJ = vrHandJoint(en, "index-finger-tip");
+            if (ttJ && itJ) {
+              en.ring.position.copy(ttJ.position).add(itJ.position).multiplyScalar(0.5);
+              en.space.getWorldQuaternion(vrHandQ1);
+              camera.getWorldQuaternion(vrHandQ2);
+              en.ring.quaternion.copy(vrHandQ1.invert()).multiply(vrHandQ2);
+              var lit = Math.floor(holdP * VR_RING_SEGS);
+              for (var rk2 = 0; rk2 < en.ringSegs.length; rk2++) en.ringSegs[rk2].visible = rk2 < lit;
+              en.ring.visible = true;
+            } else en.ring.visible = false;
+          } else en.ring.visible = false;
         }
       }
 

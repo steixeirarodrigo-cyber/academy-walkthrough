@@ -3979,7 +3979,18 @@
           S.pallet = null;
         });
         liftTo(TRAVEL_F);
-        mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z);
+        // v44 (Rodrigo, Dec 13, 2026): "A empilhadeira deve dar
+        // ré antes de virar. Ela está virando em cima do suporte
+        // do pallet." The reverse before the phase-2 turns is
+        // 1.30 m, not 0.55: at 0.55 the rotation centre sat
+        // 0.865 m from the set centre and the vehicle's swept
+        // disc (max plan radius 0.920 m) swung through the
+        // waiting cart's support frame (triangle-level sweep of
+        // v43: 27k intersections across the two turns and the
+        // westward leg). At 1.30 the centre sits 1.615 m out —
+        // clear of the frame's west edge with ~0.42 m to spare,
+        // verified zero intersections for both back spots.
+        mv(PARK.x - FORK_OFF - 1.30, FORK_ROW_Z);
         // phase 2: store the full pallet on the TOP shelf.
         // v25: the turn off the row happens at X -53.70, not
         // -54.60: carrying the pallet west along the row and
@@ -4062,7 +4073,16 @@
         mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z);
         mv(PARK.x - FORK_OFF, FORK_ROW_Z);
         liftTo(CART_F);
-        mv(PARK.x - FORK_OFF - 0.55, FORK_ROW_Z, function () {
+        // v44: same fix on the empty return — the reverse is
+        // 1.30 m so the raised fork tips (local +0.815) fully
+        // slide out of the delivered pallet before the phase-5
+        // turns: at 0.55 the tips still sat 0.56 m inside the
+        // pallet's footprint and swept through it and the
+        // support frame (v43 sweep: ~190k intersections across
+        // the two turns and the westward leg). Tips clear the
+        // pallet's west edge by 0.19 m at 1.30; sweep verified
+        // zero for both back spots.
+        mv(PARK.x - FORK_OFF - 1.30, FORK_ROW_Z, function () {
           S.group.attach(MP.group);
           MP.group.position.set(0, 0, 0);
           MP.group.rotation.set(0, 0, 0);

@@ -309,7 +309,7 @@
             <li><span><kbd>Sticks</kbd></span> left stick moves; the right stick starts off — click it (press it down) to switch it on or off</li>
             <li><span><kbd>Trigger</kbd></span> beside either conveyor: hold the trigger underneath the controller down to hold a part — let go of the trigger to drop it (the <kbd>A</kbd> button also works: press to grab, press again to let go)</li>
             <li>VR: hold the trigger and pull/push to drag the building — a short hand movement carries it a long way, and your height never changes</li>
-            <li><span><kbd>Hands</kbd></span> (Quest hand tracking, no controllers): pinch thumb to index fingertip and pull/push to drag the building, just like the trigger. Right hand: pinch and hold still for a second to jump to the next viewpoint. Controllers keep working as always.</li>
+            <li><span><kbd>Hands</kbd></span> (Quest hand tracking, no controllers): pinch with the right hand for the next viewpoint, pinch with the left hand for the previous viewpoint — one step per pinch. Make a fist and pull sideways to turn. Controllers keep working as always.</li>
           </ul>
         </details>
         <button id="startBtn" type="button">Start walking</button>
@@ -866,41 +866,56 @@
          its "connected" event carries the handedness, exactly
          like the grips.
 
-         Rendering: one small sphere per joint (a unit sphere
-         scaled to the joint's own radius, which three.js reports
-         per joint per frame) in the page's white/blue family —
-         pale blue-white joints, a deeper blue on the fingertips —
-         plus one flat palm plate repositioned and reoriented
-         every frame from the wrist and knuckle joints. The
-         meshes ride as children of the joint objects / the hand
-         space, so they follow the tracked pose with no per-frame
-         math of ours beyond the palm. While a side's real hand
-         is tracked, the controller hand model for that side is
-         hidden (updateVRHands, above); when tracking is lost it
-         comes back.
+         Rendering (hands2 revision, Dec 13, 2026 — Rodrigo,
+         testing the first build on his Quest: "Prefiro o visual
+         realista do Quest"): WebXR gives joint poses only —
+         Meta's own hand mesh is not available to web pages — so
+         the hand is REBUILT from the joints: one tapered capsule
+         per finger bone (geometry built once from the first
+         tracked frame's bone lengths and joint radii, then
+         repositioned and reoriented every frame between its two
+         joints, so every knuckle bends naturally), plus a solid
+         palm volume fitted each frame to the wrist and the
+         knuckle row. One skin-tone MeshStandardMaterial lit by
+         the scene (the palm a shade lighter) — no flat colours,
+         no coloured fingertips. Joint positions are lightly
+         smoothed for the visuals only; the pinch reads the raw
+         poses as before. The meshes are children of the hand
+         space, so they ride the tracked pose. While a side's
+         real hand is tracked, the controller hand model for
+         that side is hidden (updateVRHands, above); when
+         tracking is lost it comes back.
 
          Gestures (polled in updateVRRealHands, called at the end
-         of updateVR each presenting frame):
-         - PINCH on either hand = that hand's index trigger: it
-           feeds the EXISTING vrWorldDragHold through a stand-in
-           entry whose "grip" is the wrist joint and whose
-           "connected" is the tracked flag, so pinch-drag IS the
-           trigger world-drag — floor-plane locked, 10x gain,
-           first hand wins, and it stops clean when the pinch
-           opens or tracking is lost.
-         - RIGHT hand pinch held STILL for 1.2 s = next viewpoint
-           (the B button's job). Moving more than 5 cm in that
-           time marks the pinch as a drag and disarms the hold;
-           once the jump fires, the drag stays suppressed until
-           the pinch is released, so the jump never leaves the
-           world grabbed.
-         - The left-hand pinch-hold turn from the original sketch
-           was deliberately NOT built: the same left pinch already
-           drives the world-drag, and turning on top of a drag
-           has no clean meaning. The right stick still turns.
-         A hand and a controller can be mixed (one of each); the
-         first hand — real or controller — that grabs the world
-         wins, as before. */
+         of updateVR each presenting frame) — hands2 revision:
+         - PINCH = one viewpoint step, fired once on the pinch's
+           rising edge: RIGHT hand = next viewpoint (the B
+           button's action), LEFT hand = previous viewpoint (the
+           A button's). Holding a pinch does NOT repeat; it
+           re-arms only when the fingers open.
+         - FIST-PULL TURN (hands3 addition, Dec 13, 2026 —
+           Rodrigo: "virar para direita ou esquerda se eu
+           fechar a mão toda e puxar"): while a hand is closed
+           into a fist (vrHandFistState: all four fingertips
+           curled in toward their knuckles, hysteresis-held,
+           and never while that hand is pinching), the wrist's
+           sideways motion turns the view — the per-frame wrist
+           displacement is projected onto the viewer's current
+           right direction and applied to rig.rotation.y with
+           the stick's own sign (pull right = turn right) at
+           VR_FIST_TURN_GAIN rad per metre of pull. Opening the
+           hand ends the turn; closing it again re-anchors, so
+           there is never a jump. Either hand can turn; two
+           fists held at once just add their pulls.
+         - There is NO pinch-drag: the first hands build fed the
+           pinch into the world-drag and Rodrigo found it far too
+           sensitive ("ele está muito sensível") and asked for
+           the drag to be removed from hands entirely. Hands
+           never grab the world. The controllers' trigger drag
+           is untouched, and vrWorldDragHold keeps its optional
+           third parameter (the hand pass no longer calls it), so
+           the controller path is unchanged.
+         A hand and a controller can be mixed (one of each). */
       var VR_HAND_JOINTS = [
         "wrist",
         "thumb-metacarpal", "thumb-phalanx-proximal", "thumb-phalanx-distal", "thumb-tip",
@@ -911,10 +926,26 @@
       ];
       var vrRealHands = [];
       var vrRealHandsBySide = {};
-      var vrHandJointMat = new THREE.MeshBasicMaterial({ color: 0xeaf3fb, toneMapped: false });
-      var vrHandTipMat = new THREE.MeshBasicMaterial({ color: 0x2f6db3, toneMapped: false });
-      var vrHandPalmMat = new THREE.MeshBasicMaterial({ color: 0xbdd7ee, toneMapped: false });
-      var vrHandJointGeo = new THREE.SphereGeometry(1, 10, 8);
+      // hands2: one skin tone everywhere, lit by the scene
+      // (MeshStandardMaterial, soft roughness). The palm's
+      // material is a shade lighter — the only two-tone on the
+      // hand. No flat colours, no coloured fingertips.
+      var vrHandSkinMat = new THREE.MeshStandardMaterial({ color: 0xd9a184, roughness: 0.62, metalness: 0.0 });
+      var vrHandPalmMat = new THREE.MeshStandardMaterial({ color: 0xe2ac8f, roughness: 0.66, metalness: 0.0 });
+      var vrHandPalmGeo = new THREE.RoundedBoxGeometry(1, 1, 1, 2, 0.055);
+      // finger chains, base -> tip; a capsule joins every
+      // consecutive pair, plus wrist -> thumb-metacarpal for
+      // the thumb mound (the palm volume covers the other
+      // wrist -> metacarpal spans)
+      var VR_HAND_CHAINS = [
+        ["thumb-metacarpal", "thumb-phalanx-proximal", "thumb-phalanx-distal", "thumb-tip"],
+        ["index-finger-metacarpal", "index-finger-phalanx-proximal", "index-finger-phalanx-intermediate", "index-finger-phalanx-distal", "index-finger-tip"],
+        ["middle-finger-metacarpal", "middle-finger-phalanx-proximal", "middle-finger-phalanx-intermediate", "middle-finger-phalanx-distal", "middle-finger-tip"],
+        ["ring-finger-metacarpal", "ring-finger-phalanx-proximal", "ring-finger-phalanx-intermediate", "ring-finger-phalanx-distal", "ring-finger-tip"],
+        ["pinky-finger-metacarpal", "pinky-finger-phalanx-proximal", "pinky-finger-phalanx-intermediate", "pinky-finger-phalanx-distal", "pinky-finger-tip"]
+      ];
+      var VR_HAND_SEG_TAPER = [1.0, 0.93, 0.86, 0.79];
+      var VR_HAND_UP = new THREE.Vector3(0, 1, 0);
       (function buildVRRealHands() {
         for (var i = 0; i < 2; i++) {
           var space = null;
@@ -923,19 +954,26 @@
           // child of the rig, like the grips: rig moves (spawn,
           // glides, turns, viewpoint jumps) carry the hands too
           rig.add(space);
-          var palm = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.016, 0.088), vrHandPalmMat);
+          var palm = new THREE.Mesh(vrHandPalmGeo, vrHandPalmMat);
           palm.visible = false;
           space.add(palm);
           var entry = {
             space: space, palm: palm,
             handedness: null, tracked: false, pinching: false,
-            spheres: {},
-            // the stand-in vrWorldDragHold reads: grip = the
-            // wrist joint object (its world position anchors the
-            // drag), connected = this hand is tracked right now
-            dragEntry: { grip: null, connected: false },
-            holdArmed: false, holdFired: false, holdMoved: false,
-            holdT0: 0, holdStart: new THREE.Vector3(), suppressDrag: false
+            pinchWas: false,
+            // hands3: fist-pull turn state — fist is the
+            // hysteresis-held classifier output; the anchor is
+            // the wrist's raw position on the previous fisted
+            // frame (re-anchored every frame, so the turn only
+            // ever sees one frame of motion, and a tracking
+            // snap is absorbed by the anchor instead of
+            // yanking the view)
+            fist: false, fistAnchored: false,
+            fistAnchor: new THREE.Vector3(),
+            // hands2: the capsule segments, built lazily from
+            // the first tracked frame, and the smoothed joint
+            // positions they are fitted to each frame
+            segs: [], smooth: {}, segsBuilt: false
           };
           (function (en) {
             en.space.addEventListener("connected", function (e) {
@@ -946,7 +984,9 @@
             });
             en.space.addEventListener("disconnected", function () {
               en.tracked = false;
-              en.dragEntry.connected = false;
+              en.pinchWas = false;
+              en.fist = false;
+              en.fistAnchored = false;
             });
           })(entry);
           vrRealHands.push(entry);
@@ -966,9 +1006,84 @@
       var vrHandX = new THREE.Vector3();
       var vrHandY = new THREE.Vector3();
       var vrHandM = new THREE.Matrix4();
+      var vrHandRight = new THREE.Vector3();
+      var vrHandDelta = new THREE.Vector3();
+      // fist-pull turn gain (hands3): radians of view yaw per
+      // metre of sideways wrist pull while fisted. 2.0 rad/m —
+      // a comfortable ~35 cm pull turns the view ~40 degrees.
+      var VR_FIST_TURN_GAIN = 2.0;
+      var VR_FIST_FINGERS = ["index-finger", "middle-finger", "ring-finger", "pinky-finger"];
+      // fist classifier (hands3): is this hand closed into a
+      // fist? All four fingertips curled toward their own
+      // knuckle (metacarpal) joints, read from the RAW joint
+      // poses. Distances are normalised by the hand's own
+      // size — S = wrist -> middle knuckle — so the thresholds
+      // fit any hand: an open finger's tip sits ~0.95 S from
+      // its knuckle, a fully curled one ~0.35 S. Hysteresis:
+      // entering needs every tip under 0.58 S; once in, the
+      // fist holds until some tip passes 0.72 S — the state
+      // cannot flicker mid-gesture. A pinch can never satisfy
+      // it (in a pinch only the index curls, and only to
+      // ~0.6 S, while the other three fingers stay open), and
+      // an open relaxed hand sits far above both thresholds.
+      // Returns null when the joints it needs are unavailable
+      // (the caller then keeps the previous state).
+      function vrHandFistState(en, wasFist) {
+        var wristJ = vrHandJoint(en, "wrist");
+        var midJ = vrHandJoint(en, "middle-finger-metacarpal");
+        if (!wristJ || !midJ) return null;
+        var S = wristJ.position.distanceTo(midJ.position);
+        if (!(S > 0.04 && S < 0.16)) return null;
+        var lim = (wasFist ? 0.72 : 0.58) * S;
+        for (var f = 0; f < VR_FIST_FINGERS.length; f++) {
+          var baseJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-metacarpal");
+          var tipJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-tip");
+          if (!baseJ || !tipJ) return null;
+          if (baseJ.position.distanceTo(tipJ.position) > lim) return false;
+        }
+        return true;
+      }
       function vrHandJoint(en, name) {
         var js = en.space.joints;
         return js ? (js[name] || null) : null;
+      }
+      // build one hand's capsule segments from the smoothed
+      // joint positions of its first tracked frame. Bone lengths
+      // and joint radii are anatomical constants for a given
+      // hand, so each capsule's geometry is created exactly
+      // once; per frame the meshes are only repositioned and
+      // reoriented (see updateVRRealHands). If any joint is
+      // missing the build aborts and retries next frame —
+      // nothing is added to the space until every segment
+      // exists.
+      function vrHandBuildSegs(en) {
+        var made = [];
+        for (var c = -1; c < VR_HAND_CHAINS.length; c++) {
+          var pairs = [];
+          if (c < 0) pairs.push(["wrist", "thumb-metacarpal"]);
+          else {
+            var ch = VR_HAND_CHAINS[c];
+            for (var k = 0; k + 1 < ch.length; k++) pairs.push([ch[k], ch[k + 1]]);
+          }
+          for (var p = 0; p < pairs.length; p++) {
+            var a = pairs[p][0], b = pairs[p][1];
+            var pa = en.smooth[a], pb = en.smooth[b];
+            if (!pa || !pb) return;
+            var ja = vrHandJoint(en, a), jb = vrHandJoint(en, b);
+            var ra = (ja && ja.jointRadius) || 0.0105;
+            var rb = (jb && jb.jointRadius) || 0.0095;
+            var taper = c < 0 ? 1.18 : VR_HAND_SEG_TAPER[Math.min(p, VR_HAND_SEG_TAPER.length - 1)];
+            var r = Math.max(0.0055, (ra + rb) * 0.5 * taper);
+            var len = pa.distanceTo(pb);
+            if (len < 0.004) return;
+            var mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 3, 12), vrHandSkinMat);
+            mesh.visible = false;
+            made.push({ mesh: mesh, a: a, b: b, len: len });
+          }
+        }
+        for (var m = 0; m < made.length; m++) en.space.add(made[m].mesh);
+        en.segs = made;
+        en.segsBuilt = true;
       }
       function updateVRRealHands(now) {
         for (var i = 0; i < vrRealHands.length; i++) {
@@ -982,84 +1097,138 @@
           // every other VR input here lives with.)
           var trackedNow = !!(en.space.visible && wrist && wrist.visible);
           en.tracked = trackedNow;
-          en.dragEntry.connected = trackedNow;
-          if (wrist) en.dragEntry.grip = wrist;
+          if (!trackedNow) { en.pinchWas = false; en.fist = false; en.fistAnchored = false; }
           if (trackedNow) {
-            // joint spheres, attached lazily: three.js creates
-            // the joint objects as tracking starts, so a joint
-            // gets its sphere the first frame it is seen, and
-            // the sphere then rides the joint's own matrix
+            // smoothed joint positions (visual only): a short
+            // lerp takes the camera-tracking shimmer out of the
+            // rebuilt hand; a big jump — tracking just regained —
+            // snaps instead of gliding. Pinch and everything
+            // else read the raw joint poses, never these.
             for (var j = 0; j < VR_HAND_JOINTS.length; j++) {
               var jn = VR_HAND_JOINTS[j];
               var jo = vrHandJoint(en, jn);
               if (!jo) continue;
-              if (!en.spheres[jn]) {
-                var isTip = jn.slice(-4) === "-tip";
-                var sm = new THREE.Mesh(vrHandJointGeo, isTip ? vrHandTipMat : vrHandJointMat);
-                sm.scale.setScalar(jo.jointRadius || 0.011);
-                jo.add(sm);
-                en.spheres[jn] = sm;
-              } else if (jo.jointRadius) {
-                en.spheres[jn].scale.setScalar(jo.jointRadius);
+              var sj = en.smooth[jn];
+              if (!sj) en.smooth[jn] = jo.position.clone();
+              else if (sj.distanceToSquared(jo.position) > 0.0025) sj.copy(jo.position);
+              else sj.lerp(jo.position, 0.5);
+            }
+            // capsule segments: built once (vrHandBuildSegs),
+            // then fitted between their two smoothed joints —
+            // position at the midpoint, Y axis along the bone,
+            // length scale ~1 (bone length is constant; it only
+            // soaks up measurement noise)
+            if (!en.segsBuilt) vrHandBuildSegs(en);
+            if (en.segsBuilt) {
+              for (var si = 0; si < en.segs.length; si++) {
+                var sg = en.segs[si];
+                var pa2 = en.smooth[sg.a], pb2 = en.smooth[sg.b];
+                if (!pa2 || !pb2) { sg.mesh.visible = false; continue; }
+                vrHandV1.copy(pa2).add(pb2).multiplyScalar(0.5);
+                vrHandV2.copy(pb2).sub(pa2);
+                var dl = vrHandV2.length();
+                if (dl < 1e-6) { sg.mesh.visible = false; continue; }
+                sg.mesh.position.copy(vrHandV1);
+                sg.mesh.quaternion.setFromUnitVectors(VR_HAND_UP, vrHandV2.multiplyScalar(1 / dl));
+                sg.mesh.scale.set(1, Math.min(1.15, Math.max(0.85, dl / sg.len)), 1);
+                sg.mesh.visible = true;
               }
             }
-            // palm plate: centred between the wrist and the
-            // knuckle row; axes from across the knuckles and
-            // from wrist -> knuckles, orthonormalised
-            var im = vrHandJoint(en, "index-finger-metacarpal");
-            var mm = vrHandJoint(en, "middle-finger-metacarpal");
-            var pm = vrHandJoint(en, "pinky-finger-metacarpal");
-            if (im && mm && pm) {
-              vrHandV1.copy(im.position).add(mm.position).add(pm.position).multiplyScalar(1 / 3);
-              en.palm.position.copy(vrHandV1).add(wrist.position).multiplyScalar(0.5);
-              vrHandV2.copy(im.position).sub(pm.position);
-              vrHandV3.copy(vrHandV1).sub(wrist.position);
+            // palm volume: centred between the wrist and the
+            // knuckle row and sized from the actual joint
+            // spread — width across the knuckles, length wrist
+            // -> knuckles, thickness a proportion of the width;
+            // axes from across the knuckles and wrist ->
+            // knuckles, orthonormalised (as the old plate was)
+            var sim = en.smooth["index-finger-metacarpal"];
+            var smm = en.smooth["middle-finger-metacarpal"];
+            var spm = en.smooth["pinky-finger-metacarpal"];
+            var swr = en.smooth["wrist"];
+            if (sim && smm && spm && swr) {
+              vrHandV1.copy(sim).add(smm).add(spm).multiplyScalar(1 / 3);
+              vrHandV2.copy(sim).sub(spm);
+              vrHandV3.copy(vrHandV1).sub(swr);
               if (vrHandV2.lengthSq() > 1e-8 && vrHandV3.lengthSq() > 1e-8) {
+                var pwid = vrHandV2.length() * 1.08;
+                var plen = vrHandV3.length() * 1.04;
+                // centred a touch toward the wrist, so the
+                // volume sits as the back of the hand and does
+                // not swallow the knuckle row
+                en.palm.position.copy(swr).addScaledVector(vrHandV3, 0.47);
                 vrHandV2.normalize(); vrHandV3.normalize();
                 vrHandY.crossVectors(vrHandV3, vrHandV2);
                 vrHandX.crossVectors(vrHandY, vrHandV3);
                 vrHandM.makeBasis(vrHandX, vrHandY, vrHandV3);
                 en.palm.quaternion.setFromRotationMatrix(vrHandM);
+                en.palm.scale.set(pwid, Math.min(0.028, Math.max(0.017, pwid * 0.27)), plen);
                 en.palm.visible = true;
               } else en.palm.visible = false;
             } else en.palm.visible = false;
           } else {
             en.palm.visible = false;
+            for (var si2 = 0; si2 < en.segs.length; si2++) en.segs[si2].mesh.visible = false;
           }
           en.pinching = trackedNow && !!(en.space.inputState && en.space.inputState.pinching);
-          var side = en.handedness;
-          if (side !== "left" && side !== "right") continue;
-          // pinch = this hand's index trigger: the existing
-          // world-drag, unchanged (level-based: held = dragging,
-          // released or untracked = stopped). The call is made
-          // only while this hand is pinching or is the hand
-          // currently dragging, so it can never cancel a drag
-          // the CONTROLLER of the same side is holding.
-          var dragActive = !!(vrWorldDrag && vrWorldDrag.hand === side && vrWorldDrag.entry === en.dragEntry);
-          if (en.pinching || dragActive) {
-            vrWorldDragHold(side, en.pinching && !en.suppressDrag, en.dragEntry);
-          }
-          if (side !== "right") continue;
-          // right pinch held still 1.2 s = next viewpoint
-          if (en.pinching && wrist) {
-            wrist.getWorldPosition(vrHandV1);
-            if (!en.holdArmed) {
-              en.holdArmed = true; en.holdFired = false; en.holdMoved = false;
-              en.holdT0 = now; en.holdStart.copy(vrHandV1);
-            } else {
-              if (vrHandV1.distanceTo(en.holdStart) > 0.05) en.holdMoved = true;
-              if (!en.holdMoved && !en.holdFired && now - en.holdT0 >= 1200) {
-                en.holdFired = true;
-                // the jump spends this pinch: the drag stays
-                // suppressed until the fingers open, so the
-                // world is not left grabbed at the new viewpoint
-                en.suppressDrag = true;
-                goToViewpoint((currentViewpoint + 1) % VIEWPOINTS.length, true);
-              }
+          // fist-pull turn (hands3): while this hand is fisted,
+          // its wrist's sideways motion turns the view. The
+          // measurement lives entirely in the raw joint frame —
+          // the reference frame three.js writes the joint poses
+          // in — so turning the rig cannot feed back into it.
+          // "Sideways" is the viewer's own right: the head's
+          // right direction (camera quaternion, same frame),
+          // flattened to the horizontal, so pulling toward your
+          // right turns right whatever way you are facing; the
+          // yaw lands on rig.rotation.y with the stick's sign
+          // (stick right / pull right = yaw decreases). A pinch
+          // on this hand blocks fist ENTRY (in a fist the thumb
+          // is curled in, never touching the index tip, so the
+          // gestures stay distinct; the classifier's all-four-
+          // curled test already excludes a real pinch on its
+          // own). This path never touches the viewpoints — the
+          // pinch below keeps that job alone.
+          if (trackedNow) {
+            var fistNow = vrHandFistState(en, en.fist);
+            if (fistNow !== null) {
+              if (fistNow && !en.fist && en.pinching) fistNow = false;
+              en.fist = fistNow;
             }
-          } else {
-            en.holdArmed = false; en.holdFired = false; en.suppressDrag = false;
+            if (en.fist && wrist) {
+              if (!en.fistAnchored) {
+                en.fistAnchor.copy(wrist.position);
+                en.fistAnchored = true;
+              } else {
+                vrHandDelta.copy(wrist.position).sub(en.fistAnchor);
+                en.fistAnchor.copy(wrist.position);
+                // a one-frame leap over ~20 cm is a tracking
+                // snap, not a pull: the anchor above already
+                // absorbed it, so just don't turn for it
+                if (vrHandDelta.lengthSq() < 0.04) {
+                  vrHandRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+                  vrHandRight.y = 0;
+                  if (vrHandRight.lengthSq() > 1e-6) {
+                    vrHandRight.normalize();
+                    var pull = vrHandDelta.x * vrHandRight.x + vrHandDelta.z * vrHandRight.z;
+                    if (pull) rig.rotation.y -= pull * VR_FIST_TURN_GAIN;
+                  }
+                }
+              }
+            } else en.fistAnchored = false;
           }
+          var side = en.handedness;
+          if (side !== "left" && side !== "right") { en.pinchWas = false; continue; }
+          // pinch = ONE viewpoint step, on the pinch's rising
+          // edge only: RIGHT pinch = next viewpoint (the B
+          // button's action), LEFT pinch = previous viewpoint
+          // (the A button's). Holding the pinch does not repeat
+          // — it re-arms only when the fingers open. Hands never
+          // grab the world: there is no pinch-drag (hands2 —
+          // Rodrigo found it far too sensitive); the controllers'
+          // trigger drag is untouched.
+          if (en.pinching && !en.pinchWas) {
+            if (side === "right") goToViewpoint((currentViewpoint + 1) % VIEWPOINTS.length, true);
+            else goToViewpoint((currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length, true);
+          }
+          en.pinchWas = en.pinching;
         }
       }
 

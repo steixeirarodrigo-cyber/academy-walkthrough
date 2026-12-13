@@ -191,6 +191,13 @@
         font-size: 13.5px; line-height: 1.5; text-align: center; display: none;
       }
       #vpReadout.show { display: block; }
+      #vpDest {
+        position: fixed; left: 50%; transform: translateX(-50%);
+        top: max(12px, env(safe-area-inset-top)); z-index: 30;
+        max-width: min(520px, calc(100vw - 24px)); padding: 10px 14px;
+        font-size: 15px; line-height: 1.5; text-align: center; display: none;
+      }
+      #vpDest.show { display: block; }
       #startCard .alt { margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: #93a9bb; text-align: center; }
       #startCard .alt button {
         appearance: none; background: none; border: 0; cursor: pointer; font: inherit;
@@ -325,7 +332,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands8</p>
+        <p class="alt" id="buildTag">Version: hands11</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -370,6 +377,7 @@
 
     <div id="vrMsg" class="plate" role="status"></div>
     <div id="vpReadout" class="plate" role="status"></div>
+    <div id="vpDest" class="plate" role="status"></div>
 
     <div id="stick" aria-hidden="true"><div id="stickKnob"></div></div>
     <div id="lookPad" aria-hidden="true"></div>
@@ -994,6 +1002,22 @@
       // and its arcs toggled by the hold's progress.
       var VR_PINCH_HOLD_MS = 1000;
       var VR_RING_SEGS = 24;
+      // hands11: the visibility gate (Rodrigo, Dec 13, 2026 —
+      // "Pulos apenas quando a mão estiver visível na frente
+      // do usuário e ele pinçar por 1 segundo"): a pinch-hold
+      // may only start and only complete while the pinching
+      // hand is genuinely visible in front of the visitor —
+      // see vrHandGateOk. The cone is a 60-degree half-angle
+      // around the head's forward direction; the distance
+      // window is a plausible arm's length from the head; a
+      // pose whose reported positions stay bit-identical for
+      // VR_HAND_STALE_FRAMES frames spanning at least
+      // VR_HAND_STALE_MS is a frozen report, not a live hand.
+      var VR_HAND_GATE_COS = 0.5;
+      var VR_HAND_GATE_MIN_DIST = 0.10;
+      var VR_HAND_GATE_MAX_DIST = 1.6;
+      var VR_HAND_STALE_FRAMES = 12;
+      var VR_HAND_STALE_MS = 200;
       var vrRingBgMat = new THREE.MeshBasicMaterial({ color: 0xbdd7ee, transparent: true, opacity: 0.45, toneMapped: false, side: THREE.DoubleSide, depthWrite: false });
       var vrRingFillMat = new THREE.MeshBasicMaterial({ color: 0x2f6db3, toneMapped: false, side: THREE.DoubleSide, depthWrite: false });
       var vrRingBgGeo = new THREE.RingGeometry(0.0135, 0.017, 40);
@@ -1005,7 +1029,11 @@
       // mao.obj, measured by cross-sections): his mid-segment
       // finger diameter / free finger length is 0.269 vs this
       // construction's 0.294, so the factor scales by 0.915.
-      var VR_HAND_CHUB = 1.30;
+      // hands10: re-based on Rodrigo's second edit (hand2.obj,
+      // measured the same way): his finger diameter / length is
+      // 0.202 vs the v2 construction's 0.255, so the factor
+      // scales by 0.79.
+      var VR_HAND_CHUB = 1.03;
       // finger chains, base -> tip; a capsule joins every
       // consecutive pair, plus wrist -> thumb-metacarpal for
       // the thumb mound (the palm volume covers the other
@@ -1068,6 +1096,14 @@
             // yanking the view)
             fist: false, fistAnchored: false,
             fistAnchor: new THREE.Vector3(),
+            // hands11: visibility-gate state — gateSig /
+            // gateSame / gateSince feed the frozen-pose
+            // detector in vrHandGateOk; pinchGateBlock is
+            // the fresh-press latch: a pinch seen while the
+            // gate fails can never count down, and only a
+            // release seen in view clears it
+            gateSig: null, gateSame: 0, gateSince: 0,
+            pinchGateBlock: false,
             // hands2: the capsule segments, built lazily from
             // the first tracked frame, and the smoothed joint
             // positions they are fitted to each frame
@@ -1084,6 +1120,8 @@
               en.tracked = false;
               en.pinchT0 = 0;
               en.pinchFired = false;
+              en.gateSig = null;
+              en.gateSame = 0;
               en.fist = false;
               en.fistAnchored = false;
               en.ring.visible = false;
@@ -1145,6 +1183,80 @@
         }
         return true;
       }
+      var vrGateV = new THREE.Vector3();
+      var vrGateF = new THREE.Vector3();
+      // the head pose the current updateVRRealHands pass
+      // started with, snapshotted at the top of the pass —
+      // the gate judges every hand against it, because a
+      // jump fired by one hand mid-pass rewrites the camera
+      // with the desktop pose (see applyViewpoint) and the
+      // other hand must not read that as the visitor's head
+      var vrGateHeadPos = new THREE.Vector3();
+      var vrGateHeadQuat = new THREE.Quaternion();
+      // hands11: is this hand genuinely visible in front of
+      // the visitor right now, with live poses? The wrist and
+      // the two pinch fingertips must all exist, be flagged
+      // visible and hold finite positions inside the gate
+      // cone — within VR_HAND_GATE_COS of the head's forward
+      // direction and VR_HAND_GATE_MIN/MAX_DIST metres from
+      // the head — and the poses must not be frozen. All in
+      // the rig frame: three.js writes the headset pose into
+      // the camera's local transform and the joint poses in
+      // the same frame, so the head snapshot (vrGateHeadPos /
+      // vrGateHeadQuat, taken from the camera at the top of
+      // the pass) and the joint positions compare directly.
+      //
+      // Why the frozen test: as a hand rises out of the
+      // cameras' view, the tracker can keep reporting its
+      // last estimated pose — the space still reads visible
+      // and three.js keeps deriving "pinching" from those
+      // fingertips — or extrapolate the fingertips together,
+      // so a raised, unseen hand could count down a jump
+      // entirely on its own (Rodrigo: "quando a mão sobe o
+      // VR tende a pular para o próximo ponto"). Live
+      // tracking always jitters; bit-identical positions
+      // across many frames are a stale report. This runs
+      // exactly once per tracked frame per hand (from
+      // updateVRRealHands) and keeps the frozen-pose
+      // bookkeeping on the entry (gateSig / gateSame /
+      // gateSince).
+      function vrHandGateOk(en, now) {
+        var wJ = vrHandJoint(en, "wrist");
+        var tJ = vrHandJoint(en, "thumb-tip");
+        var iJ = vrHandJoint(en, "index-finger-tip");
+        if (!wJ || !tJ || !iJ || !wJ.visible || !tJ.visible || !iJ.visible) return false;
+        var ps = [wJ.position, tJ.position, iJ.position];
+        for (var k = 0; k < 3; k++) {
+          var p = ps[k];
+          if (!isFinite(p.x) || !isFinite(p.y) || !isFinite(p.z)) return false;
+        }
+        var sig = en.gateSig;
+        var same = !!sig;
+        if (same) {
+          for (var k2 = 0; k2 < 3; k2++) {
+            var q = ps[k2], s = sig[k2];
+            if (q.x !== s[0] || q.y !== s[1] || q.z !== s[2]) { same = false; break; }
+          }
+        }
+        if (same) {
+          en.gateSame++;
+          if (en.gateSame >= VR_HAND_STALE_FRAMES && now - en.gateSince >= VR_HAND_STALE_MS) return false;
+        } else {
+          en.gateSig = [[wJ.position.x, wJ.position.y, wJ.position.z],
+                        [tJ.position.x, tJ.position.y, tJ.position.z],
+                        [iJ.position.x, iJ.position.y, iJ.position.z]];
+          en.gateSame = 0;
+          en.gateSince = now;
+        }
+        vrGateF.set(0, 0, -1).applyQuaternion(vrGateHeadQuat);
+        for (var k3 = 0; k3 < 3; k3++) {
+          vrGateV.copy(ps[k3]).sub(vrGateHeadPos);
+          var d = vrGateV.length();
+          if (!(d >= VR_HAND_GATE_MIN_DIST && d <= VR_HAND_GATE_MAX_DIST)) return false;
+          if (vrGateV.dot(vrGateF) < VR_HAND_GATE_COS * d) return false;
+        }
+        return true;
+      }
       function vrHandJoint(en, name) {
         var js = en.space.joints;
         return js ? (js[name] || null) : null;
@@ -1188,6 +1300,15 @@
         en.segsBuilt = true;
       }
       function updateVRRealHands(now) {
+        // hands10: the destination label's text for this frame,
+        // set by whichever hand is mid pinch-hold (below); the
+        // plate at the top of the view shows it exactly while a
+        // hold counts down and is cleared at the end of the pass
+        var destTxt = null;
+        // hands11: snapshot the head pose for this pass's
+        // gates (see vrGateHeadPos, above vrHandGateOk)
+        vrGateHeadPos.copy(camera.position);
+        vrGateHeadQuat.copy(camera.quaternion);
         for (var i = 0; i < vrRealHands.length; i++) {
           var en = vrRealHands[i];
           var wrist = vrHandJoint(en, "wrist");
@@ -1199,7 +1320,7 @@
           // every other VR input here lives with.)
           var trackedNow = !!(en.space.visible && wrist && wrist.visible);
           en.tracked = trackedNow;
-          if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.ring.visible = false; }
+          if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.ring.visible = false; en.gateSig = null; en.gateSame = 0; }
           if (trackedNow) {
             // smoothed joint positions (visual only): a short
             // lerp takes the camera-tracking shimmer out of the
@@ -1266,7 +1387,7 @@
                 // model — his palm slab / palm width is 0.394
                 // vs this construction's 0.329 (x1.198); the
                 // clamps scale by the same factor
-                en.palm.scale.set(pwid, Math.min(0.044, Math.max(0.025, pwid * 0.395)), plen);
+                en.palm.scale.set(pwid, Math.min(0.0581, Math.max(0.0330, pwid * 0.522)), plen);
                 en.palm.visible = true;
               } else en.palm.visible = false;
             } else en.palm.visible = false;
@@ -1275,6 +1396,28 @@
             for (var si2 = 0; si2 < en.segs.length; si2++) en.segs[si2].mesh.visible = false;
           }
           en.pinching = trackedNow && !!(en.space.inputState && en.space.inputState.pinching);
+          // hands11: the visibility gate for this frame
+          // (vrHandGateOk also keeps the frozen-pose
+          // bookkeeping; it runs exactly once per tracked
+          // frame). A pinch seen while the gate fails — the
+          // hand above or beside the view, or reporting a
+          // frozen pose — cancels the countdown AND latches
+          // pinchGateBlock: when the hand comes back into
+          // view still pinched, that same pinch still cannot
+          // count down; only a release seen in view re-arms
+          // it (below), so the next jump needs a fresh pinch
+          // made in front of the visitor. (A pinch that has
+          // already fired is exempt: the fired latch above
+          // already governs it until its release.) A plain tracking
+          // dropout (trackedNow false, handled at the top of
+          // this pass) neither sets nor clears the latch —
+          // it cancels the countdown as it always has, and
+          // the return still needs a full fresh second
+          // (hands4); in the rise case the tracker reports
+          // the hand through the cone edge / frozen first,
+          // which is what latches the block.
+          var gateOk = trackedNow ? vrHandGateOk(en, now) : false;
+          if (en.pinching && !en.pinchFired && !gateOk) { en.pinchGateBlock = true; en.pinchT0 = 0; }
           // fist-pull turn (hands3): while this hand is fisted,
           // its wrist's sideways motion turns the view. The
           // measurement lives entirely in the raw joint frame —
@@ -1303,7 +1446,12 @@
             // rotating the visitor off the facing the jump had
             // just set — the buttons have no such second
             // writer, and now neither does the pinch.
-            var fistNow = en.pinching ? false : vrHandFistState(en, en.fist);
+            // hands11: the fist turn obeys the same gate —
+            // a hand outside the view cone or reporting a
+            // frozen pose reads as an open hand (and drops
+            // its anchor below), so a lost or unseen hand
+            // can never rotate the view
+            var fistNow = (en.pinching || !gateOk) ? false : vrHandFistState(en, en.fist);
             if (fistNow !== null) {
               en.fist = fistNow;
             }
@@ -1337,6 +1485,11 @@
           // this pass, cancels the countdown but never the
           // latch)
           if (trackedNow && !en.pinching) { en.pinchT0 = 0; en.pinchFired = false; }
+          // hands11: a pinch release seen in view (gate
+          // passing) also clears the gate latch — the fresh
+          // press the latch demands can only begin from an
+          // open hand the visitor can see
+          if (trackedNow && !en.pinching && gateOk) en.pinchGateBlock = false;
           // pinch-hold (hands4): the jump fires only once the
           // pinch has been held, tracked, for VR_PINCH_HOLD_MS
           // — and it is the buttons' own call, goToViewpoint
@@ -1348,7 +1501,7 @@
           // Rodrigo found it far too sensitive); the
           // controllers' trigger drag is untouched.
           var holdP = 0;
-          if (en.pinching && !en.pinchFired) {
+          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock) {
             if (!en.pinchT0) en.pinchT0 = now;
             holdP = (now - en.pinchT0) / VR_PINCH_HOLD_MS;
             if (holdP >= 1) {
@@ -1357,6 +1510,13 @@
               holdP = 0;
               if (side === "right") goToViewpoint((currentViewpoint + 1) % VIEWPOINTS.length, true);
               else goToViewpoint((currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length, true);
+            } else {
+              // hands10: while the ring fills, the top-of-view
+              // plate names the viewpoint this hold is about to
+              // jump to (right pinch = next, left = previous)
+              destTxt = "\u2192 " + VIEWPOINTS[side === "right" ?
+                (currentViewpoint + 1) % VIEWPOINTS.length :
+                (currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length].name;
             }
           }
           // the reloginho: while the countdown runs, the ring
@@ -1379,6 +1539,16 @@
               en.ring.visible = true;
             } else en.ring.visible = false;
           } else en.ring.visible = false;
+        }
+        // hands10: the destination plate lives exactly while a
+        // pinch-hold counts down; on the frame the jump fires,
+        // on release and on dropout no hand sets destTxt, so the
+        // plate clears and the landing readout takes over
+        if (vpDestEl) {
+          if (destTxt) {
+            if (vpDestEl.textContent !== destTxt) vpDestEl.textContent = destTxt;
+            vpDestEl.classList.add("show");
+          } else vpDestEl.classList.remove("show");
         }
       }
 
@@ -2380,6 +2550,7 @@
       // measured on the headset instead of guessed at
       var vpLanding = null;
       var vpReadoutEl = document.getElementById("vpReadout");
+      var vpDestEl = document.getElementById("vpDest");
       var vpHeadW = new THREE.Vector3();
       var vpHeadQ = new THREE.Quaternion();
       var vpHeadF2 = new THREE.Vector3();

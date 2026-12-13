@@ -1429,8 +1429,10 @@
       var forkStage1 = null;   // v42: mast stage 1 — the middle bars (they slide first)
       var forkStage2 = null;   // v42: mast stage 2 — the inner bars + the carriage plate
       var forkStage3 = null;   // v42: mast stage 3 — the raised fork pair, the working forks
-      var agvSpot = null;      // v29: the shuttle AGV's blue spot-light (floor pool + lamp)
-      var forkSpot = null;     // v29: the forklift's blue spot-light (floor pool + lamp)
+      // v43: no blue spot safety lights anymore (Rodrigo,
+      // Dec 13, 2026: "Pode tirar de todo mundo") — the v29
+      // lamp + floor pool were removed from BOTH working
+      // vehicles, the shuttle AGV and the forklift.
 
       /* ================= the belt conveyor station ===================
          The short belt conveyor by the Training Center (the eq_
@@ -3387,62 +3389,10 @@
         // movement belongs to the blue forklift, not the AGV).
       }
 
-      /* ============ v29: blue spot safety lights ============
-         Rodrigo (Dec 10, 2026): AGVs and forklifts normally carry
-         a blue light, lit while the vehicle is travelling, whose
-         focal point lands on the floor about a metre ahead of the
-         vehicle to show it is moving — "A luz esta no forklift ou
-         AGV. O seu ponto focal esta a frente." Each working
-         vehicle gets both halves of that: a small lamp fixture
-         mounted at its front (dark housing, blue lens) and a fake
-         light pool projected on the floor 1.0 m ahead of its
-         centre along its heading. Both are lit only while the
-         vehicle is TRANSLATING (a "move" leg of its own machine)
-         — never during lifts, in-place rotations or stands. The
-         parked AGV and the static storage vehicle get neither. */
-      var blueSpotTex = null;
-      function makeBlueSpot() {
-        if (!blueSpotTex) {
-          var bsc = document.createElement("canvas");
-          bsc.width = bsc.height = 128;
-          var bsg = bsc.getContext("2d");
-          var bsgr = bsg.createRadialGradient(64, 64, 2, 64, 64, 64);
-          bsgr.addColorStop(0, "rgba(80,160,255,0.92)");
-          bsgr.addColorStop(0.55, "rgba(50,120,255,0.45)");
-          bsgr.addColorStop(1, "rgba(40,100,255,0)");
-          bsg.fillStyle = bsgr;
-          bsg.fillRect(0, 0, 128, 128);
-          blueSpotTex = new THREE.CanvasTexture(bsc);
-        }
-        var pool = new THREE.Mesh(
-          new THREE.CircleGeometry(0.19, 24),
-          new THREE.MeshBasicMaterial({ map: blueSpotTex, transparent: true, depthWrite: false })
-        );
-        pool.rotation.x = -Math.PI / 2;
-        pool.position.y = 0.02;
-        pool.renderOrder = 4;
-        pool.visible = false;
-        scene.add(pool);
-        var lamp = new THREE.Group();
-        var housing = new THREE.Mesh(
-          new THREE.BoxGeometry(0.12, 0.055, 0.045),
-          new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.6, metalness: 0.3 })
-        );
-        lamp.add(housing);
-        var lensMat = new THREE.MeshStandardMaterial({ color: 0x0a1420, emissive: 0x2b7fff, emissiveIntensity: 0 });
-        var lens = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.038, 0.012), lensMat);
-        lens.position.z = 0.028;
-        lamp.add(lens);
-        return {
-          pool: pool, lamp: lamp, lensMat: lensMat,
-          set: function (on, x, z, yaw) {
-            this.pool.visible = !!on;
-            this.lensMat.emissiveIntensity = on ? 2.6 : 0;
-            if (on) this.pool.position.set(x + Math.sin(yaw) * 1.0, 0.02, z + Math.cos(yaw) * 1.0);
-          }
-        };
-      }
-
+      /* v43: the blue spot safety lights are gone (Rodrigo,
+         Dec 13, 2026: "Pode tirar de todo mundo"). The v29
+         factory that built each vehicle's lamp + floor pool
+         used to sit here; both vehicles now run without them. */
       function buildForklift(tris, mats) {
         if (!tris.length) return;
         // v42: the vehicle is Rodrigo's ForwardX AGV forklift
@@ -3530,15 +3480,6 @@
         fill(maps[3], forkStage3);
         forkGroup.add(forkStage3);
         scene.add(forkGroup);
-        // v42: the blue spot lamp sits on the front-top edge of
-        // the base plinth, between the two fork pairs (local
-        // (0, 0.176, +0.56)) — under the carried pallet (bottom
-        // 0.46) and clear of the cart on the entry sweep and of
-        // the rack on the shelf drive-ins (triangle-level probe:
-        // 0 intersections at both).
-        forkSpot = makeBlueSpot();
-        forkSpot.lamp.position.set(0, 0.176, 0.56);
-        forkGroup.add(forkSpot.lamp);
       }
 
       /* ================= build the pallet shuttle =================
@@ -3628,13 +3569,6 @@
           shuttleGroup = fillGroup(agvTrisIn, SHUTTLE_HOME.x, SHUTTLE_HOME.z);
           shuttleGroup.position.set(SHUTTLE_HOME.x, 0, SHUTTLE_HOME.z);
           scene.add(shuttleGroup);
-          // v29: the blue spot lamp on the AGV's front/top edge
-          // (nose at local z +0.81, top at 0.44 — the lamp stays
-          // below the top, so it never meets the set it slides
-          // under, and it peeks out ahead of the carried set)
-          agvSpot = makeBlueSpot();
-          agvSpot.lamp.position.set(0, 0.36, 0.79);
-          shuttleGroup.add(agvSpot.lamp);
         }
         // each set is built in two subgroups: the CART (the legged
         // support — the Reflective tris of the base pool) and the
@@ -3807,7 +3741,6 @@
         if (A.mode === "idle") {
           if (crateDocked && (!forkAnim || forkAnim.mode === "idle") && armAnims.length && armAnims[0] && !armAnims[0].holding &&
               armBoxedCount() >= ARM_SLOTS.length) shuttleStart();
-          if (agvSpot) agvSpot.set(false, A.x, A.z, A.yaw);
           return;
         }
         if (!A.leg) {
@@ -3852,9 +3785,6 @@
           if (L.dock) crateDocked = true;
           A.leg = null;
         }
-        // v29: the blue spot is lit only while the AGV is
-        // translating (a move leg) — never on lifts or turns
-        if (agvSpot) agvSpot.set(!!(A.leg && A.leg.kind === "move"), A.x, A.z, A.yaw);
       }
 
       /* ================= the rack forklift works =================
@@ -4168,7 +4098,6 @@
               if ((S.spot === "backA" || S.spot === "backB") && S.pallet && S.pallet.full) { forkStart(S); break; }
             }
           }
-          if (forkSpot) forkSpot.set(false, A.x, A.z, A.yaw);
           return;
         }
         if (!A.leg) {
@@ -4214,9 +4143,6 @@
           if (L.kind === "rotate") A.yaw = Math.atan2(Math.sin(A.yaw), Math.cos(A.yaw));
           A.leg = null;
         }
-        // v29: the blue spot is lit only while the forklift is
-        // translating (a move leg) — never on lifts or turns
-        if (forkSpot) forkSpot.set(!!(A.leg && A.leg.kind === "move"), A.x, A.z, A.yaw);
       }
 
       /* ================= the humanoid's work loop ====================

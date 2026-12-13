@@ -184,6 +184,13 @@
         font-size: 13.5px; line-height: 1.5; text-align: center; display: none;
       }
       #vrMsg.show { display: block; }
+      #vpReadout {
+        position: fixed; left: 50%; transform: translateX(-50%);
+        top: calc(max(12px, env(safe-area-inset-top)) + 54px); z-index: 30;
+        max-width: min(520px, calc(100vw - 24px)); padding: 10px 14px;
+        font-size: 13.5px; line-height: 1.5; text-align: center; display: none;
+      }
+      #vpReadout.show { display: block; }
       #startCard .alt { margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: #93a9bb; text-align: center; }
       #startCard .alt button {
         appearance: none; background: none; border: 0; cursor: pointer; font: inherit;
@@ -318,6 +325,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
+        <p class="alt" id="buildTag">Version: hands8</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -361,6 +369,7 @@
     </button>
 
     <div id="vrMsg" class="plate" role="status"></div>
+    <div id="vpReadout" class="plate" role="status"></div>
 
     <div id="stick" aria-hidden="true"><div id="stickKnob"></div></div>
     <div id="lookPad" aria-hidden="true"></div>
@@ -948,9 +957,34 @@
       // (MeshStandardMaterial, soft roughness). The palm's
       // material is a shade lighter — the only two-tone on the
       // hand. No flat colours, no coloured fingertips.
-      var vrHandSkinMat = new THREE.MeshStandardMaterial({ color: 0xd9a184, roughness: 0.62, metalness: 0.0, transparent: true, opacity: 0.82, depthWrite: true });
-      var vrHandPalmMat = new THREE.MeshStandardMaterial({ color: 0xe2ac8f, roughness: 0.66, metalness: 0.0, transparent: true, opacity: 0.82, depthWrite: true });
-      var vrHandPalmGeo = new THREE.RoundedBoxGeometry(1, 1, 1, 2, 0.055);
+      // hands7: the look is Rodrigo's own hand export now —
+      // his peach (MTL Kd 1, 0.9176471, 0.8235294 = #FFEAD2)
+      // and his strong transparency. His MTL carried two
+      // materials: the whole hand at d 0.2235, and a second at
+      // d 0.1020 that covered only a stray 4.5 mm sphere
+      // floating off the hand — no part of the hand at all —
+      // so every live-hand part uses VR_HAND_OPACITY; the
+      // second value is kept here for the record. The palm
+      // tone is his peach lightened by the old palm/skin
+      // per-channel relation, as before.
+      var VR_HAND_OPACITY = 0.2235;
+      var VR_HAND_OPACITY_ALT = 0.1020; // his stray-sphere material only — no hand part uses it
+      // hands8: Rodrigo asked for no transparency ("vamos
+      // deixar sem transparencia") — both hand materials
+      // below are opaque now (transparent: false,
+      // opacity: 1). The values above stay for the record;
+      // nothing reads them any more.
+      var vrHandSkinMat = new THREE.MeshStandardMaterial({ color: 0xffead2, roughness: 0.62, metalness: 0.0, transparent: false, opacity: 1, depthWrite: true });
+      var vrHandPalmMat = new THREE.MeshStandardMaterial({ color: 0xfffae4, roughness: 0.66, metalness: 0.0, transparent: false, opacity: 1, depthWrite: true });
+      // hands8: the palm read as a square slab ("a mao
+      // esta meio quadradinha") — a 0.055 unit corner
+      // radius scales to almost nothing across the palm
+      // thickness. Radius 0.42 (5 segments) puts the
+      // corner semi-axis across the thickness at 0.42 x
+      // thickness, close to half of it: a pillow-like
+      // cross-section. Outer dimensions, the knuckle-
+      // frame fitting and the runtime scale are unchanged.
+      var vrHandPalmGeo = new THREE.RoundedBoxGeometry(1, 1, 1, 5, 0.42);
       // hands4: the pinch-hold progress ring ("reloginho") —
       // a faint full circle in the page's pale blue-white plus
       // VR_RING_SEGS fill arcs in the deeper blue, both unlit
@@ -967,7 +1001,11 @@
       // thin on the Quest ("os dedinhos estão muito fininhos"),
       // so every capsule radius is scaled by this (the
       // per-segment taper is preserved on top of it)
-      var VR_HAND_CHUB = 1.42;
+      // hands7: re-based on Rodrigo's own hand model (his
+      // mao.obj, measured by cross-sections): his mid-segment
+      // finger diameter / free finger length is 0.269 vs this
+      // construction's 0.294, so the factor scales by 0.915.
+      var VR_HAND_CHUB = 1.30;
       // finger chains, base -> tip; a capsule joins every
       // consecutive pair, plus wrist -> thumb-metacarpal for
       // the thumb mound (the palm volume covers the other
@@ -1224,7 +1262,11 @@
                 vrHandX.crossVectors(vrHandY, vrHandV3);
                 vrHandM.makeBasis(vrHandX, vrHandY, vrHandV3);
                 en.palm.quaternion.setFromRotationMatrix(vrHandM);
-                en.palm.scale.set(pwid, Math.min(0.037, Math.max(0.021, pwid * 0.33)), plen);
+                // hands7: thickness factor from Rodrigo's hand
+                // model — his palm slab / palm width is 0.394
+                // vs this construction's 0.329 (x1.198); the
+                // clamps scale by the same factor
+                en.palm.scale.set(pwid, Math.min(0.044, Math.max(0.025, pwid * 0.395)), plen);
                 en.palm.visible = true;
               } else en.palm.visible = false;
             } else en.palm.visible = false;
@@ -2330,6 +2372,41 @@
       // hands6: scratch vector for the head-compensated VR
       // viewpoint jump in applyViewpoint below
       var vpHeadF = new THREE.Vector3();
+      // hands7: landing readout — after a VR viewpoint jump,
+      // the #vpReadout plate shows the target viewpoint's name
+      // and the LIVE landing error (head world vs the spot, in
+      // metres; facing vs the viewpoint's yaw, in degrees) for
+      // four seconds, updated every frame, so a miss is
+      // measured on the headset instead of guessed at
+      var vpLanding = null;
+      var vpReadoutEl = document.getElementById("vpReadout");
+      var vpHeadW = new THREE.Vector3();
+      var vpHeadQ = new THREE.Quaternion();
+      var vpHeadF2 = new THREE.Vector3();
+      function updateVpReadout() {
+        if (!vpReadoutEl) return;
+        if (!vpLanding || !renderer.xr.isPresenting) {
+          vpReadoutEl.classList.remove("show");
+          return;
+        }
+        if (performance.now() - vpLanding.t0 > 4000) {
+          vpLanding = null;
+          vpReadoutEl.classList.remove("show");
+          return;
+        }
+        camera.getWorldPosition(vpHeadW);
+        camera.getWorldQuaternion(vpHeadQ);
+        vpHeadF2.set(0, 0, -1).applyQuaternion(vpHeadQ);
+        var hy = Math.atan2(-vpHeadF2.x, -vpHeadF2.z);
+        var pe = Math.hypot(vpHeadW.x - vpLanding.x, vpHeadW.z - vpLanding.z);
+        var ye = hy - vpLanding.yaw;
+        while (ye > Math.PI) ye -= 2 * Math.PI;
+        while (ye < -Math.PI) ye += 2 * Math.PI;
+        vpReadoutEl.textContent = "Landed: " + vpLanding.name +
+          " \u2014 error " + pe.toFixed(2) + " m \u00b7 " +
+          Math.abs(ye * 180 / Math.PI).toFixed(0) + "\u00b0";
+        vpReadoutEl.classList.add("show");
+      }
       function markViewpoint(i) {
         currentViewpoint = i;
         var btns = document.querySelectorAll("#viewBar button[data-vp]");
@@ -2378,6 +2455,7 @@
           rig.position.x = spot.x - (rcy * hx + rsy * hz);
           rig.position.z = spot.z - (-rsy * hx + rcy * hz);
           rig.rotation.set(0, rigYaw, 0);
+          vpLanding = { name: vp.name, x: spot.x, z: spot.z, yaw: vp.yaw, t0: performance.now() };
         }
         camera.position.set(player.x, EYE, player.z);
         camera.rotation.order = "YXZ";
@@ -2694,6 +2772,19 @@
       // a controller's vrHands entry. Controller calls pass two
       // arguments and behave exactly as before.
       function vrWorldDragHold(hand, down, entryOverride) {
+        // hands7: the tracked (virtual) hand can never drag.
+        // While that side's real hand is tracked, the input
+        // source behind this side IS the hand — its grip entry
+        // is driven by the hand's own pose and its gamepad's
+        // buttons[0] is the pinch — so a drag call for that
+        // side is refused outright, and a drag it somehow owns
+        // is cancelled. This covers every caller, including
+        // the entryOverride stand-in entry the TEST build once
+        // fed from the hand pass (no current caller passes it).
+        if (vrRealHandTracked(hand)) {
+          if (vrWorldDrag && vrWorldDrag.hand === hand) vrWorldDrag = null;
+          return;
+        }
         if (vrWorldDrag) {
           if (vrWorldDrag.hand !== hand) return; // first hand wins
           if (!down || !vrWorldDrag.entry || !vrWorldDrag.entry.connected) {
@@ -2785,7 +2876,17 @@
           // holding a conveyor part) it drags the world itself —
           // see vrWorldDragHold above. Level-based like the
           // squeeze trigger: held means dragging, up means stop.
-          vrWorldDragHold(hand, vrIndexTriggerDown(gp));
+          // hands7: a HAND input source also reports a gamepad,
+          // and its buttons[0] is the pinch itself — feeding it
+          // here made every pinch-hold secretly world-drag
+          // (x10) through the whole hold, and kept dragging on
+          // the stale pre-jump anchor after the viewpoint jump
+          // fired mid-hold, which is why the pinch landed "in
+          // other places" on the Quest while the A/B buttons
+          // landed exactly. Hand sources never feed the drag:
+          // world drag belongs to the physical controllers
+          // only (Rodrigo: "Remova o arrastar na mao virtual").
+          vrWorldDragHold(hand, !src.hand && vrIndexTriggerDown(gp));
           if (src.handedness === "right") {
             // the stick click toggles the right stick on/off —
             // edge detection, so one press fires exactly one
@@ -7464,6 +7565,7 @@
           } else if (MODE === "orbit" && orbit) {
             orbit.update();
           }
+          updateVpReadout();
           renderer.render(scene, camera);
         } catch (err) {
           // keep the loop alive; surface once

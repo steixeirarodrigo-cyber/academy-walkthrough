@@ -327,7 +327,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands26</p>
+        <p class="alt" id="buildTag">Version: hands27</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -3288,6 +3288,8 @@
       var ovalParts = [];             // every loose part circulating on the oval
       var ovalPath = null;            // the fitted racetrack (like hookPath)
       var ovalScrollTexN = null, ovalScrollTexS = null;
+      var ovalScrollTexE = null, ovalScrollTexW = null;   // hands27: the end caps' scroll textures
+      var ovalBeltMeshes = [];            // hands27: both sheets + both cap ribbons (coverage probe)
       var beltTemplates = [];       // per template: { slots: {mat: geo}, h }
       var beltParts = [];           // every loose part instance in play
       var beltScrollTex = null;
@@ -7655,6 +7657,67 @@
             sheet.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
             sheet.position.set(midX, OVAL_TOP + 0.008, pair[0]);
             scene.add(sheet);
+            ovalBeltMeshes.push(sheet);
+          });
+          // hands27: the belt runs around the ends too
+          // (Rodrigo, Dec 14: "A esteira movendo precisa
+          // continuar nas extremidades arredondadas. A
+          // esteira esta presente apenas nas duas laterais
+          // retas.") — a ribbon over each semicircular
+          // end, centred on the path's own cap (radius R
+          // about the end centre), the straights' width
+          // (R±0.40) and a hair above their height (+1 mm,
+          // so the overlap onto the sheets never
+          // z-fights), running CAP_OVER metres of arc
+          // past the semicircle at both ends to tuck over
+          // the sheets' ends (the 7.0 m sheets stop
+          // 0.17 m short of each end centre, so without
+          // the overlap a bare strip would show at every
+          // joint). The same canvas slats: u across the
+          // width, v running BACKWARD along the travel
+          // arc at the sheets' own scale (one slat per
+          // 0.318 m), so the straights' scroll (offset.y
+          // += SPEED*dt/0.318, updateOvalStation) moves
+          // the slats along the travel direction at belt
+          // speed, around the curve.
+          function mkCapTex() {
+            var tex = new THREE.CanvasTexture(cv);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.colorSpace = THREE.SRGBColorSpace;
+            return tex;
+          }
+          ovalScrollTexE = mkCapTex();
+          ovalScrollTexW = mkCapTex();
+          var capR = (OVAL_ZN - OVAL_ZS) / 2, capMidZ = (OVAL_ZN + OVAL_ZS) / 2;
+          var CAP_OVER = 0.17;
+          function capGeo(cx, sgn) {
+            var a0 = -CAP_OVER / capR, a1 = Math.PI + CAP_OVER / capR, NSEG = 40;
+            var P = [], U = [], idx = [];
+            for (var i = 0; i <= NSEG; i++) {
+              var a = a0 + (a1 - a0) * (i / NSEG);
+              var sa = Math.sin(a), ca = Math.cos(a);
+              var arc = capR * (a - a0);
+              P.push(cx + sgn * (capR - 0.40) * sa, OVAL_TOP + 0.009, capMidZ + sgn * (capR - 0.40) * ca);
+              P.push(cx + sgn * (capR + 0.40) * sa, OVAL_TOP + 0.009, capMidZ + sgn * (capR + 0.40) * ca);
+              U.push(0, -arc / 0.318, 1, -arc / 0.318);
+            }
+            for (var k = 0; k < NSEG; k++) {
+              var b = k * 2;
+              idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+            }
+            var g = new THREE.BufferGeometry();
+            g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3));
+            g.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2));
+            g.setIndex(idx);
+            g.computeVertexNormals();
+            return g;
+          }
+          [[OVAL_XE, 1, ovalScrollTexE], [OVAL_XW, -1, ovalScrollTexW]].forEach(function (cap) {
+            var rib = new THREE.Mesh(capGeo(cap[0], cap[1]),
+              new THREE.MeshBasicMaterial({ map: cap[2], toneMapped: false }));
+            scene.add(rib);
+            ovalBeltMeshes.push(rib);
           });
         })();
         // ---- every part authored on the belt goes back on it, --
@@ -7697,6 +7760,13 @@
         if (!ovalPath) return;
         if (ovalScrollTexN) ovalScrollTexN.offset.y += OVAL_SPEED * dt / 0.318;
         if (ovalScrollTexS) ovalScrollTexS.offset.y -= OVAL_SPEED * dt / 0.318;
+        // hands27: the end caps scroll the same way as the
+        // north sheet (their v also runs backward along
+        // the travel arc — see buildOvalScroll), so the
+        // slats round both ends at belt speed, in the
+        // travel direction
+        if (ovalScrollTexE) ovalScrollTexE.offset.y += OVAL_SPEED * dt / 0.318;
+        if (ovalScrollTexW) ovalScrollTexW.offset.y += OVAL_SPEED * dt / 0.318;
         var i, p;
         // if the session ended mid-hold, the part drops where it is
         if (!renderer.xr.isPresenting) {

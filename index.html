@@ -327,7 +327,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands31</p>
+        <p class="alt" id="buildTag">Version: hands32</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -926,6 +926,40 @@
            its fist-turn below is fully disengaged, so the
            pinching hand can never rotate the rig away from
            the viewpoint facing the jump just set.
+           hands32 (Dec 14, 2026 — Rodrigo, after the
+           v63 Quest test): the pinch itself varies from
+           user to user ("o pinch às vezes não funciona
+           para certas mãos... funciona bem para a
+           minha"). The diagnosis, read out of the
+           bundled three.js: the library's detector is
+           an ABSOLUTE distance — it enters at thumb-tip
+           <-> index-tip <= 0.015 m and exits past
+           0.025 m, the same 15 mm for every hand on
+           earth. A pinch whose tracked tip gap at
+           contact runs a little larger — a bigger hand,
+           a thumb that meets the index's side, a
+           tracker that under-scales the skeleton —
+           never enters, however hard the visitor
+           pinches. The page now ALSO runs its own
+           detector beside the library's (see
+           vrHandPinchState): the same tip distance
+           divided by the hand's own S — the fist
+           classifier's wrist -> middle-knuckle measure
+           — entering at 0.158 S and exiting past
+           0.263 S. A uniform tracking scale error
+           cancels in the ratio, so the same relative
+           closure reads the same on every hand; and
+           at S = 0.095 m (the real-hand figure in
+           vrHandRatios) the ratio thresholds ARE the
+           library's — 15.0 mm in, 25.0 mm out — so
+           Rodrigo's pinch, which the library already
+           catches, behaves exactly as before. The
+           library signal stays a full partner (either
+           detector saying "pinching" is a pinch);
+           when the ratio cannot be measured the
+           library stands alone, as through hands31.
+           Everything downstream — the 1 s hold, the
+           gate, the latches — is untouched.
          - FIST-PULL TURN (hands3 addition, Dec 13, 2026 —
            Rodrigo: "virar para direita ou esquerda se eu
            fechar a mão toda e puxar"): while a hand is closed
@@ -1641,6 +1675,13 @@
             // so a tracking flicker can neither re-fire the
             // jump nor restart the countdown into a second one
             pinchT0: 0, pinchFired: false,
+            // hands32: the page's own pinch detector's
+            // hysteresis state and its last measured
+            // tip-gap ratio (see vrHandPinchState) —
+            // kept on the entry the way the fist keeps
+            // en.fist, so a frame that cannot measure
+            // holds the state instead of dropping it
+            pinchRatioOn: false, pinchRatio: null,
             // hands3: fist-pull turn state — fist is the
             // hysteresis-held classifier output; the anchor is
             // the wrist's raw position on the previous fisted
@@ -1678,6 +1719,8 @@
               en.tracked = false;
               en.pinchT0 = 0;
               en.pinchFired = false;
+              en.pinchRatioOn = false;
+              en.pinchRatio = null;
               en.gateSig = null;
               en.gateSame = 0;
               en.fist = false;
@@ -1794,6 +1837,60 @@
         var m = vrHandRatios(en);
         if (!m) return null;
         return wasFist ? m.mean <= 0.65 : m.mean < 0.55;
+      }
+      // pinch detector, the page's own (hands32): is the
+      // thumb tip against the index tip — measured the
+      // way the fist classifier measures everything, as
+      // a RATIO against the hand's own size, never as an
+      // absolute distance. Why: through hands31 the only
+      // pinch signal was three.js's inputState.pinching,
+      // and the bundled library's rule (read out of the
+      // bundle itself) is absolute — d = the thumb-tip
+      // <-> index-tip distance, entering at d <=
+      // 0.020 - 0.005 = 0.015 m and exiting at d >
+      // 0.020 + 0.005 = 0.025 m, fixed for every hand.
+      // Rodrigo's v63 report: the pinch works on HIS
+      // hand and fails on some others — a hand whose
+      // tracked tips sit a little farther apart at
+      // contact (bigger hand, thumb meeting the index's
+      // side, a tracker under-scaling the skeleton)
+      // never crosses 15 mm. A tracking scale error
+      // multiplies the tip gap and S alike, so it
+      // cancels in the ratio: the same relative closure
+      // reads the same on every hand.
+      //
+      // The thresholds are the library's own, divided
+      // by the reference hand's S = 0.095 m (the
+      // real-hand figure vrHandRatios documents):
+      // enter 0.015 / 0.095 = 0.158, exit 0.025 /
+      // 0.095 = 0.263 — at S = 0.095 m they land on
+      // 15.0 mm / 25.0 mm, the library's exact trigger
+      // points, so a hand the library already reads
+      // (Rodrigo's) feels no change; the ratio only
+      // widens the door for the hands it missed. S is
+      // the fist's own reference — wrist -> middle
+      // knuckle (phalanx-proximal, hands22) — under
+      // the same 0.04-0.16 plausibility band. Returns
+      // null when the measure is unavailable (a joint
+      // missing, S implausible): the caller then keeps
+      // the previous state and the library signal
+      // stands alone for that frame, as the fist
+      // classifier's null does. The measured ratio is
+      // recorded on en.pinchRatio for the diagnostics.
+      var VR_PINCH_ENTER_RATIO = 0.158;
+      var VR_PINCH_EXIT_RATIO = 0.263;
+      function vrHandPinchState(en, wasPinching) {
+        var tJ = vrHandJoint(en, "thumb-tip");
+        var iJ = vrHandJoint(en, "index-finger-tip");
+        var wJ = vrHandJoint(en, "wrist");
+        var mJ = vrHandJoint(en, "middle-finger-phalanx-proximal");
+        if (!tJ || !iJ || !wJ || !mJ) return null;
+        var S = wJ.position.distanceTo(mJ.position);
+        if (!(S > 0.04 && S < 0.16)) return null;
+        var ratio = tJ.position.distanceTo(iJ.position) / S;
+        if (!isFinite(ratio)) return null;
+        en.pinchRatio = ratio;
+        return wasPinching ? ratio <= VR_PINCH_EXIT_RATIO : ratio <= VR_PINCH_ENTER_RATIO;
       }
       var vrGateV = new THREE.Vector3();
       var vrGateF = new THREE.Vector3();
@@ -2363,7 +2460,21 @@
             en.palm.visible = false;
             for (var si2 = 0; si2 < en.segs.length; si2++) en.segs[si2].mesh.visible = false;
           }
-          en.pinching = trackedNow && !!(en.space.inputState && en.space.inputState.pinching);
+          // hands32: the pinch is the library's signal OR
+          // the page's own scale-relative detector's (see
+          // vrHandPinchState) — either one saying
+          // "pinching" is a pinch. The ratio state is
+          // stepped only while tracked and holds through
+          // frames that cannot measure (the detector's
+          // null), exactly as en.fist does; a tracking
+          // dropout clears it, as the library's own latch
+          // dies with its source.
+          if (trackedNow) {
+            var pinchRatioNow = vrHandPinchState(en, en.pinchRatioOn);
+            if (pinchRatioNow !== null) en.pinchRatioOn = pinchRatioNow;
+          } else en.pinchRatioOn = false;
+          en.pinching = trackedNow &&
+            (!!(en.space.inputState && en.space.inputState.pinching) || en.pinchRatioOn);
           // hands11: the visibility gate for this frame
           // (vrHandGateOk also keeps the frozen-pose
           // bookkeeping; it runs exactly once per tracked

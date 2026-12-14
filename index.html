@@ -335,7 +335,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands22</p>
+        <p class="alt" id="buildTag">Version: hands23</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1396,8 +1396,8 @@
         g.textAlign = "left";
         g.textBaseline = "top";
         for (var i = 0; i < lines.length; i++) {
-          g.font = (i === 0 || i === 5 ? "700 " : "") + (i === 5 ? "40px " : "36px ") + "ui-monospace, Menlo, Consolas, monospace";
-          g.fillText(lines[i], 26, 16 + i * 50);
+          g.font = (i === 0 || i === 6 || i === 12 ? "700 " : "") + (i === 6 || i === 12 ? "40px " : "36px ") + "ui-monospace, Menlo, Consolas, monospace";
+          g.fillText(lines[i], 26, 16 + i * 46);
         }
         vrDbgPlate.tx.needsUpdate = true;
         vrDbgPlate.mesh.visible = true;
@@ -1458,10 +1458,10 @@
           if (alt && alt.tracked) active = alt;
         }
         D.activeSide = active ? active.handedness : null;
-        var lines = ["HAND DEBUG - hands22"];
+        var lines = ["HAND DEBUG - hands23"];
         var st = { fist: false, ratios: null, mean: null, joints: null, s: null, pinching: false, pinchAge: 0, blocked: false,
                    gate: false, ctrl: false, palm: false, near: null, held: false,
-                   lastEvent: D.lastEvent };
+                   raw: null, grab: "", lastEvent: D.lastEvent };
         if (!active || !active.tracked) {
           lines.push("no hand tracked");
           lines.push("(this panel reads the");
@@ -1486,8 +1486,33 @@
           st.pinchAge = age; st.blocked = !!active.pinchGateBlock; st.gate = !!active.dbgGate;
           st.ctrl = vrControllerHeld(active.handedness); st.palm = !!active.palm.visible;
           st.near = near; st.held = !!heldH;
+          // hands23: the RAW classifier verdict, read
+          // only on the same joints — beside the
+          // effective FIST above (en.fist, post-gate),
+          // so a gate-forced disagreement shows instead
+          // of hiding. vrHandFistState is a pure read:
+          // no gate bookkeeping, no state writes.
+          var rawFist = vrHandFistState(active, !!active.fist);
+          st.raw = rawFist;
+          // hands23: the GRAB verdict — what the grab
+          // path will do with this hand right now, in
+          // plain words, blockers first (the same order
+          // vrHandGrabTick meets them: a held part, the
+          // controller's claim, the gate, the palm),
+          // then distance, then readiness.
+          var grabTxt;
+          if (heldH) grabTxt = "GRAB: HOLDING - open hand to let go";
+          else if (st.ctrl) grabTxt = "GRAB: blocked - controller connected";
+          else if (!st.gate) grabTxt = "GRAB: blocked - gate failed";
+          else if (!st.palm) grabTxt = "GRAB: blocked - palm hidden";
+          else if (!near) grabTxt = "GRAB: no loose piece near";
+          else if (near.d > VR_HAND_GRAB_REACH) grabTxt = "GRAB: TOO FAR - nearest " + near.d.toFixed(2) + " m (reach " + VR_HAND_GRAB_REACH.toFixed(2) + " m)";
+          else grabTxt = "GRAB: ready - close fist";
+          st.grab = grabTxt;
           lines.push("HAND " + active.handedness);
           lines.push("FIST " + (active.fist ? "TRUE" : "false") + "  (enter < 0.85, exit > 0.95)");
+          lines.push(rawFist === null ? "RAW - (no measure)" :
+                     "RAW fist " + (rawFist ? "TRUE" : "false") + (mean !== null ? "  (mean " + mean.toFixed(2) + ")" : ""));
           lines.push("JOINTS " + ((typeof active.frameJointCount === "number") ? active.frameJointCount : 0) + "/25");
           lines.push(dm ? "S " + dm.S.toFixed(3) + " m  (wrist -> mid knuckle)" : "S -");
           lines.push(mean !== null ? "MEAN " + mean.toFixed(2) : "MEAN -");
@@ -1501,6 +1526,7 @@
                        : "none loose"));
           lines.push("HELD " + (heldH ? (heldH.loop ? "oval part" : "belt part") +
                          (active.dbgHoldSince ? " - " + Math.max(0, Math.round(now - active.dbgHoldSince)) + " ms" : "") : "-"));
+          lines.push(grabTxt);
         }
         lines.push("LAST " + D.lastEvent);
         st.lines = lines;
@@ -2339,7 +2365,26 @@
             // Guarded for the hand-module mock, which has no
             // stations to grab from.
             var fistHolding = (typeof beltParts !== "undefined") ? vrHandGrabTick(en, now) : false;
-            if (en.fist && wrist && !fistHolding) {
+            // hands23: the fist is for grabbing first —
+            // while a loose piece is within this hand's
+            // grab reach, a sideways pull is a reach for
+            // the piece, not a turn (Rodrigo's live
+            // hands22 test: closing the fist and moving
+            // toward a piece kept turning his view). The
+            // peek is the grab's own candidate set and
+            // palm distance, so "near" here is exactly
+            // "grabbable" there; with no piece near, and
+            // while nothing is held, the pull-turn below
+            // works exactly as before. (The anchor reset
+            // in the else keeps a suppressed pull from
+            // jumping the view when the piece leaves
+            // reach.)
+            var fistNearPiece = false;
+            if (en.fist && !fistHolding && typeof beltParts !== "undefined") {
+              var pkNear = vrDbgPeek(en);
+              fistNearPiece = !!(pkNear && pkNear.d <= VR_HAND_GRAB_REACH);
+            }
+            if (en.fist && wrist && !fistHolding && !fistNearPiece) {
               if (!en.fistAnchored) {
                 en.fistAnchor.copy(wrist.position);
                 en.fistAnchored = true;

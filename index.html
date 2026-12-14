@@ -327,7 +327,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands28</p>
+        <p class="alt" id="buildTag">Version: hands29</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -956,6 +956,20 @@
            and it stands down while a controller world-drag
            is active. Opening the hand ends both; closing
            it again re-anchors, so there is never a jump.
+           hands29 (Dec 14, 2026 — Rodrigo, after his v60
+           Quest test): the pull now FOLLOWS the pull —
+           the wrist delta is rotated by the rig's yaw
+           into rig space before it is applied (hands28
+           applied the raw reference-frame delta to
+           rig.position, so the world travelled along the
+           reference axes and felt misaligned whenever
+           the rig was yawed — nearly always, after a
+           viewpoint jump). And both fist gains are
+           halved, at his word ("reduza o ganho pela
+           metade — no giro e na puxada"): the pull has
+           its OWN gain now, VR_FIST_PULL_GAIN 5 (the
+           controller's DRAG_GAIN stays 10, its drag
+           untouched), and VR_FIST_TWIST_GAIN is 0.5.
          - There is NO pinch-drag: the first hands build fed the
            pinch into the world-drag and Rodrigo found it far too
            sensitive ("ele está muito sensível") and asked for
@@ -1685,14 +1699,16 @@
       var vrHandDelta = new THREE.Vector3();
       // fist twist-turn gain (hands28): radians of view yaw
       // per radian of the fisted hand's own twist (its palm
-      // heading around the vertical). 1.0 — the view turns
-      // with the hand, one to one. (Through hands27 the
+      // heading around the vertical). (Through hands27 the
       // fist's sideways wrist pull turned the view at
       // VR_FIST_TURN_GAIN 2.0 rad/m; hands28 gives the
       // wrist's TRANSLATION to the world-pull below, so
       // the turn moved to the twist — see the pull block
       // in updateVRRealHands.)
-      var VR_FIST_TWIST_GAIN = 1.0;
+      // hands29: 0.5 — halved at Rodrigo's word after his
+      // v60 Quest test ("reduza o ganho pela metade — no
+      // giro e na puxada"); hands28 shipped 1.0, one to one.
+      var VR_FIST_TWIST_GAIN = 0.5;
       var VR_FIST_FINGERS = ["index-finger", "middle-finger", "ring-finger", "pinky-finger"];
       // closing-into-a-fist detector (hands18): a pinch is an
       // INDEX-ONLY curl — the thumb meets the index while the
@@ -2464,6 +2480,30 @@
             // (wrist -> middle knuckles, floor-projected)
             // turns the view — translation and rotation
             // no longer share a signal.
+            // hands29 (Rodrigo, Dec 14, 2026 — "quando
+            // puxar tem que ser na direção do puxão...
+            // puxando a mão para o meu peito o mundo deve
+            // vir"): the delta below is ROTATED by the
+            // rig's yaw before it is applied. The wrist
+            // positions are reference-frame (see
+            // vrHandRefreshFrameJoints: getJointPose
+            // against the XR reference space); rig.position
+            // is scene space, and the two frames differ by
+            // exactly rig.rotation.y. hands28 applied the
+            // raw reference-frame delta to rig.position,
+            // so the world travelled along the REFERENCE
+            // axes — aligned only when the rig's yaw was
+            // ~0, and off by the whole yaw after a
+            // viewpoint jump or a stick turn (the same
+            // R(yaw) conversion applyViewpoint performs
+            // on the head offset; and the reason the
+            // controller drag never had this bug: it
+            // reads the grip's WORLD position — a rig
+            // child — so its delta is born in scene
+            // space). The gain is the fist's own now
+            // (VR_FIST_PULL_GAIN 5, halved at Rodrigo's
+            // word; the controller's DRAG_GAIN and its
+            // drag are untouched).
             if (en.fist && wrist && !fistHolding && !fistNearPiece) {
               // this frame's palm heading, when the two
               // smoothed joints it needs exist — wrist ->
@@ -2487,8 +2527,19 @@
                 // absorbed it, so don't move for it
                 if (vrHandDelta.lengthSq() < 0.04) {
                   if (!vrWorldDrag) {
-                    rig.position.x -= vrHandDelta.x * DRAG_GAIN;
-                    rig.position.z -= vrHandDelta.z * DRAG_GAIN;
+                    // hands29: the reference-frame delta,
+                    // rotated by the rig's yaw into scene
+                    // space (the page's R_y convention —
+                    // the same one applyViewpoint uses on
+                    // the head offset), at the fist's own
+                    // gain: the world now travels along the
+                    // pull, at any rig yaw
+                    var pullYaw = rig.rotation.y;
+                    var pullCos = Math.cos(pullYaw), pullSin = Math.sin(pullYaw);
+                    var pullDx = pullCos * vrHandDelta.x + pullSin * vrHandDelta.z;
+                    var pullDz = -pullSin * vrHandDelta.x + pullCos * vrHandDelta.z;
+                    rig.position.x -= pullDx * VR_FIST_PULL_GAIN;
+                    rig.position.z -= pullDz * VR_FIST_PULL_GAIN;
                   }
                   if (fistHeading !== null && en.fistYawAnchor !== null) {
                     var dYaw = fistHeading - en.fistYawAnchor;
@@ -3968,6 +4019,15 @@
       // moves while world-dragging (Rodrigo, Dec 9: ten times
       // the hand's own movement)
       var DRAG_GAIN = 10;
+      // hands29: the FIST world-pull's own gain — how far
+      // the building travels for each metre the fisted
+      // hand's wrist moves. hands28 ran the pull on
+      // DRAG_GAIN above; Rodrigo's v60 test asked for
+      // half the gain on the pull (and on the twist), so
+      // the fist gets its own constant at 5 and the
+      // controller's DRAG_GAIN — and its drag's feel —
+      // stay exactly as they were.
+      var VR_FIST_PULL_GAIN = 5;
       // entryOverride (TEST build, hand tracking): a tracked
       // hand feeds this same drag through a stand-in entry
       // ({ grip: wrist joint, connected: tracked }) instead of

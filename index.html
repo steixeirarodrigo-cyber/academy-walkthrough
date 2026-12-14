@@ -335,7 +335,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands20</p>
+        <p class="alt" id="buildTag">Version: hands21</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1319,7 +1319,9 @@
         vrDbgLog(now, "grab rejected", en.handedness, msg);
       }
       var vrDbgPlate = vrMakeTextPlate(0.56, 0.35, 1024, 640);
-      vrDbgPlate.mesh.position.set(0, 0.58, -1.1);
+      // hands21: centre of the view, not centre-top —
+      // Rodrigo had to look up at the hands20 spot
+      vrDbgPlate.mesh.position.set(0, 0.02, -1.1);
       window.__handDebug.plate = vrDbgPlate;
       function vrDbgDraw(lines) {
         var key = lines.join("\n");
@@ -1339,7 +1341,7 @@
         g.textAlign = "left";
         g.textBaseline = "top";
         for (var i = 0; i < lines.length; i++) {
-          g.font = (i === 0 || i === 3 ? "700 " : "") + (i === 3 ? "40px " : "36px ") + "ui-monospace, Menlo, Consolas, monospace";
+          g.font = (i === 0 || i === 4 ? "700 " : "") + (i === 4 ? "40px " : "36px ") + "ui-monospace, Menlo, Consolas, monospace";
           g.fillText(lines[i], 26, 20 + i * 54);
         }
         vrDbgPlate.tx.needsUpdate = true;
@@ -1401,14 +1403,21 @@
           if (alt && alt.tracked) active = alt;
         }
         D.activeSide = active ? active.handedness : null;
-        var lines = ["HAND DEBUG - hands20"];
-        var st = { fist: false, ratios: null, mean: null, pinching: false, pinchAge: 0, blocked: false,
+        var lines = ["HAND DEBUG - hands21"];
+        var st = { fist: false, ratios: null, mean: null, joints: null, pinching: false, pinchAge: 0, blocked: false,
                    gate: false, ctrl: false, palm: false, near: null, held: false,
                    lastEvent: D.lastEvent };
         if (!active || !active.tracked) {
           lines.push("no hand tracked");
           lines.push("(this panel reads the");
           lines.push("hand-tracking path only)");
+          // hands21: even untracked, show what the frame
+          // gave for the hand this panel would read — a
+          // starved source reads JOINTS 0/25 here too
+          if (active) {
+            st.joints = (typeof active.frameJointCount === "number") ? active.frameJointCount : 0;
+            lines.push("JOINTS " + st.joints + "/25");
+          }
         } else {
           var r = vrDbgRatios(active);
           var heldH = (typeof beltParts !== "undefined") ? vrHandFistHeld(active) : null;
@@ -1416,11 +1425,13 @@
           var age = active.pinchT0 ? Math.max(0, Math.round(now - active.pinchT0)) : 0;
           var mean = r ? (r["index-finger"] + r["middle-finger"] + r["ring-finger"] + r["pinky-finger"]) / 4 : null;
           st.fist = !!active.fist; st.ratios = r; st.mean = mean; st.pinching = !!active.pinching;
+          st.joints = (typeof active.frameJointCount === "number") ? active.frameJointCount : 0;
           st.pinchAge = age; st.blocked = !!active.pinchGateBlock; st.gate = !!active.dbgGate;
           st.ctrl = vrControllerHeld(active.handedness); st.palm = !!active.palm.visible;
           st.near = near; st.held = !!heldH;
           lines.push("HAND " + active.handedness);
           lines.push("FIST " + (active.fist ? "TRUE" : "false") + "  (enter < 0.85, exit > 0.95)");
+          lines.push("JOINTS " + ((typeof active.frameJointCount === "number") ? active.frameJointCount : 0) + "/25");
           lines.push(mean !== null ? "MEAN " + mean.toFixed(2) : "MEAN -");
           lines.push(r ? " idx " + r["index-finger"].toFixed(2) + "  mid " + r["middle-finger"].toFixed(2) +
                          "  rng " + r["ring-finger"].toFixed(2) + "  pky " + r["pinky-finger"].toFixed(2)
@@ -1515,6 +1526,12 @@
             space: space, palm: palm, palmGeoBuilt: false,
             grabAnchor: grabAnchor,
             handedness: null, tracked: false, pinching: false,
+            // hands21: this frame's joint poses, read
+            // directly from the XR frame by
+            // vrHandRefreshFrameJoints — the classifier's
+            // primary source (see vrHandJoint); the count
+            // feeds the debug panel's JOINTS line
+            frameJoints: null, frameJointCount: 0,
             // hands4: pinch-hold state — pinchT0 is when the
             // current tracked hold began (0 = not counting);
             // pinchFired latches once the jump has fired and
@@ -1638,6 +1655,11 @@
       // pinch-only pose (index curled, the other three
       // open) averages ~0.93+ — all above the 0.85 entry,
       // so none of them reads as a fist.
+      // hands21: the joints now come from the live XR
+      // frame first (vrHandRefreshFrameJoints /
+      // vrHandJoint) — on the real Quest the old source,
+      // three.js's cached en.space.joints, gave this
+      // function nothing at all (see the note there).
       // Returns null when the joints it needs are unavailable
       // (the caller then keeps the previous state).
       function vrHandFistState(en, wasFist) {
@@ -1730,7 +1752,94 @@
         }
         return true;
       }
+      // hands21: WHERE THE JOINTS COME FROM — the fix
+      // for the starved classifier. The live hands20
+      // test (Rodrigo's Quest, Dec 13, 2026): the panel
+      // read "ratios unavailable (joints / S)" with the
+      // hand open AND closed, the MEAN never moved and
+      // FIST never fired, while the PINCH on the same
+      // hand worked perfectly. The discrepancy, in the
+      // code: every joint reader in this section — the
+      // classifier, the gate, the panel, the rendering —
+      // read en.space.joints, the joint Object3Ds
+      // three.js hangs off the hand space the page got
+      // ONCE at load from renderer.xr.getHand(i). That
+      // cache is second-hand: three.js's WebXRController
+      // fills it during its own render-loop update, only
+      // for the controller slot it matched the hand
+      // input source to. The classifier needs TEN of
+      // those cached objects at once (wrist, the four
+      // metacarpals, the four tips, and S inside
+      // 0.04-0.16 m) — any one missing or implausible
+      // and the ratio read returns null and the fist can
+      // never fire, with nothing saying which joint
+      // failed. The pinch never touches that cache's
+      // contents the same way: three.js computes
+      // inputState.pinching INSIDE its update, straight
+      // from the frame's getJointPose results — so the
+      // pinch path proves the live XR FRAME carries
+      // joint poses for the hand even when the cached
+      // objects give the classifier nothing. (The
+      // synthetic probe never saw this: it writes
+      // complete fake joints straight into en.space
+      // .joints, bypassing three.js's update entirely.)
+      //
+      // So, every frame, vrHandRefreshFrameJoints reads
+      // the poses DIRECTLY from the frame: the session's
+      // inputSources matched by handedness, then
+      // frame.getJointPose(source.hand.get(name),
+      // referenceSpace) for all 25 joints — the same
+      // call the pinch is fed by, against the same
+      // reference space three.js itself uses
+      // (renderer.xr.getReferenceSpace()), so the
+      // positions land in the one frame the gate, the
+      // camera and the palm already use, and the ratios
+      // (pure distance ratios) stay space-consistent.
+      // vrHandJoint prefers these frame joints and falls
+      // back to three.js's cache per joint.
+      function vrHandFrameSource() {
+        var frame = null, session = null, refSpace = null;
+        try { frame = renderer.xr.getFrame(); } catch (e) { frame = null; }
+        try { session = renderer.xr.getSession(); } catch (e) { session = null; }
+        if (!frame || !session) return null;
+        try { refSpace = renderer.xr.getReferenceSpace(); } catch (e) { refSpace = null; }
+        if (!refSpace) return null;
+        return { frame: frame, session: session, refSpace: refSpace };
+      }
+      function vrHandRefreshFrameJoints(en) {
+        en.frameJoints = null;
+        en.frameJointCount = 0;
+        if (en.handedness !== "left" && en.handedness !== "right") return;
+        var src = vrHandFrameSource();
+        if (!src) return;
+        var sources = src.session.inputSources;
+        if (!sources) return;
+        for (var i = 0; i < sources.length; i++) {
+          var isrc = sources[i];
+          if (!isrc || isrc.handedness !== en.handedness || !isrc.hand) continue;
+          var map = {}, count = 0;
+          for (var j = 0; j < VR_HAND_JOINTS.length; j++) {
+            var name = VR_HAND_JOINTS[j];
+            var js = null, pose = null;
+            try { js = isrc.hand.get(name); } catch (e) { js = null; }
+            if (!js) continue;
+            try { pose = src.frame.getJointPose(js, src.refSpace); } catch (e) { pose = null; }
+            if (!pose) continue;
+            var p = pose.transform.position;
+            map[name] = { position: new THREE.Vector3(p.x, p.y, p.z), visible: true,
+                          jointRadius: (typeof pose.radius === "number" ? pose.radius : undefined) };
+            count++;
+          }
+          en.frameJoints = map;
+          en.frameJointCount = count;
+          return;
+        }
+      }
       function vrHandJoint(en, name) {
+        if (en.frameJoints) {
+          var fj = en.frameJoints[name];
+          if (fj) return fj;
+        }
         var js = en.space.joints;
         return js ? (js[name] || null) : null;
       }
@@ -1984,6 +2093,11 @@
         vrGateHeadQuat.copy(camera.quaternion);
         for (var i = 0; i < vrRealHands.length; i++) {
           var en = vrRealHands[i];
+          // hands21: refresh this hand's live frame
+          // joints first — every read below (wrist,
+          // gate, classifier, rendering) prefers them
+          // over three.js's cached joint objects
+          vrHandRefreshFrameJoints(en);
           var wrist = vrHandJoint(en, "wrist");
           // the hand space is visible exactly while three.js has
           // fresh joint poses for it; the wrist joint's own
@@ -1991,7 +2105,16 @@
           // are refreshed by three.js during render, so this
           // reads last frame's state — the same one-frame lag
           // every other VR input here lives with.)
-          var trackedNow = !!(en.space.visible && wrist && wrist.visible);
+          // hands21: tracked also when the live frame
+          // source has the wrist (vrHandJoint prefers
+          // it) — three.js's space visibility alone
+          // would starve the whole hand path on the
+          // Quest case above; and when the frame is
+          // what tracks the hand, show the space so
+          // the rebuilt hand renders from those joints
+          var trackedNow = !!((en.space.visible && wrist && wrist.visible) ||
+                              (en.frameJoints && wrist && wrist.visible));
+          if (trackedNow && en.frameJoints) en.space.visible = true;
           en.tracked = trackedNow;
           if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.gateSig = null; en.gateSame = 0;
             // hands16: a hand that vanishes mid-hold lets its

@@ -327,7 +327,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands29</p>
+        <p class="alt" id="buildTag">Version: hands30</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -970,6 +970,15 @@
            its OWN gain now, VR_FIST_PULL_GAIN 5 (the
            controller's DRAG_GAIN stays 10, its drag
            untouched), and VR_FIST_TWIST_GAIN is 0.5.
+           hands30 (Dec 14, 2026 — Rodrigo, after his
+           v61 Quest test): the pull is perfect as it
+           stands ("o arraste está ótimo") and is NOT
+           touched; the single adjustment is the twist
+           turn's DIRECTION, inverted at his word —
+           twisting the hand now turns the view the
+           other way (the integration in
+           updateVRRealHands subtracts where it
+           added). The gain stays 0.5.
          - There is NO pinch-drag: the first hands build fed the
            pinch into the world-drag and Rodrigo found it far too
            sensitive ("ele está muito sensível") and asked for
@@ -1708,6 +1717,10 @@
       // hands29: 0.5 — halved at Rodrigo's word after his
       // v60 Quest test ("reduza o ganho pela metade — no
       // giro e na puxada"); hands28 shipped 1.0, one to one.
+      // hands30: the magnitude stays 0.5; the DIRECTION
+      // is inverted at the integration in
+      // updateVRRealHands (Rodrigo's v61 test — the
+      // twist turned the view against his hand).
       var VR_FIST_TWIST_GAIN = 0.5;
       var VR_FIST_FINGERS = ["index-finger", "middle-finger", "ring-finger", "pinky-finger"];
       // closing-into-a-fist detector (hands18): a pinch is an
@@ -2555,7 +2568,14 @@
                     // a tracking glitch: re-anchor, no turn.
                     if (Math.abs(dYaw) >= 0.5) en.fistYawAnchor = fistHeading;
                     else if (Math.abs(dYaw) >= 0.02) {
-                      rig.rotation.y += dYaw * VR_FIST_TWIST_GAIN;
+                      // hands30: SUBTRACTED — Rodrigo's
+                      // v61 test asked for the twist turn
+                      // inverted ("inverta a ação" — the
+                      // giro only; the pull above is
+                      // untouched, "o arraste está
+                      // ótimo"). The deadband and the
+                      // anchor behaviour are unchanged.
+                      rig.rotation.y -= dYaw * VR_FIST_TWIST_GAIN;
                       en.fistYawAnchor = fistHeading;
                     }
                   }

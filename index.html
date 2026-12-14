@@ -325,7 +325,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands17</p>
+        <p class="alt" id="buildTag">Version: hands18</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1347,6 +1347,32 @@
       // a comfortable ~35 cm pull turns the view ~40 degrees.
       var VR_FIST_TURN_GAIN = 2.0;
       var VR_FIST_FINGERS = ["index-finger", "middle-finger", "ring-finger", "pinky-finger"];
+      // closing-into-a-fist detector (hands18): a pinch is an
+      // INDEX-ONLY curl — the thumb meets the index while the
+      // other three fingers stay open. When middle, ring AND
+      // pinky have all curled under 0.78 S the hand is closing
+      // into a fist, not pinching, whatever the thumb is doing
+      // (on a real close the thumb meets the index early, so
+      // three.js reports the pinch long before the fist
+      // exists). The pinch countdown in updateVRRealHands
+      // consults this to cancel itself. Returns false when
+      // the joints it needs are unavailable.
+      function vrHandClosingFist(en) {
+        var wristJ = vrHandJoint(en, "wrist");
+        var midJ = vrHandJoint(en, "middle-finger-metacarpal");
+        if (!wristJ || !midJ) return false;
+        var S = wristJ.position.distanceTo(midJ.position);
+        if (!(S > 0.04 && S < 0.16)) return false;
+        var lim = 0.78 * S;
+        var names = ["middle-finger", "ring-finger", "pinky-finger"];
+        for (var f = 0; f < names.length; f++) {
+          var baseJ = vrHandJoint(en, names[f] + "-metacarpal");
+          var tipJ = vrHandJoint(en, names[f] + "-tip");
+          if (!baseJ || !tipJ) return false;
+          if (baseJ.position.distanceTo(tipJ.position) > lim) return false;
+        }
+        return true;
+      }
       // fist classifier (hands3): is this hand closed into a
       // fist? All four fingertips curled toward their own
       // knuckle (metacarpal) joints, read from the RAW joint
@@ -1354,12 +1380,17 @@
       // size — S = wrist -> middle knuckle — so the thresholds
       // fit any hand: an open finger's tip sits ~0.95 S from
       // its knuckle, a fully curled one ~0.35 S. Hysteresis:
-      // entering needs every tip under 0.58 S; once in, the
-      // fist holds until some tip passes 0.72 S — the state
-      // cannot flicker mid-gesture. A pinch can never satisfy
-      // it (in a pinch only the index curls, and only to
-      // ~0.6 S, while the other three fingers stay open), and
-      // an open relaxed hand sits far above both thresholds.
+      // entering needs every tip under 0.68 S; once in, the
+      // fist holds until some tip passes 0.80 S — the state
+      // cannot flicker mid-gesture. (hands18: entry was
+      // 0.58 / exit 0.72 through hands17, but the suite's
+      // progressive-curl replay measured a natural air-grab
+      // ending at ~0.66 S — it never entered the fist at
+      // 0.58, so the grab never fired. A pinch can still
+      // never satisfy it (in a pinch only the index curls,
+      // and only to ~0.6 S, while the other three fingers
+      // stay open), and an open relaxed hand sits far above
+      // both thresholds.)
       // Returns null when the joints it needs are unavailable
       // (the caller then keeps the previous state).
       function vrHandFistState(en, wasFist) {
@@ -1368,7 +1399,7 @@
         if (!wristJ || !midJ) return null;
         var S = wristJ.position.distanceTo(midJ.position);
         if (!(S > 0.04 && S < 0.16)) return null;
-        var lim = (wasFist ? 0.72 : 0.58) * S;
+        var lim = (wasFist ? 0.80 : 0.68) * S;
         for (var f = 0; f < VR_FIST_FINGERS.length; f++) {
           var baseJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-metacarpal");
           var tipJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-tip");
@@ -1839,6 +1870,21 @@
             if (fistNow !== null) {
               en.fist = fistNow;
             }
+            // hands18: a fist forming CANCELS any pinch
+            // countdown this same closing hand started, and
+            // latches the pinch blocked until a release is
+            // seen in view (the re-arm below). On a real
+            // close the thumb meets the index early, so the
+            // pinch clock starts long before the fist exists;
+            // hands17 only paused the fire check while the
+            // fist held and left pinchT0 running through the
+            // whole episode — a fist held past the second
+            // teleported the moment it began to open (the
+            // clock was still live, holdP already >= 1).
+            // The fist takes precedence: the teleport now
+            // needs a fresh pinch, begun from an open hand,
+            // after this press is over.
+            if (en.fist && en.pinching && !en.pinchFired) { en.pinchT0 = 0; en.pinchGateBlock = true; }
             // hands16: the fist grab runs on the same fist the
             // turn reads — a closed hand first takes any loose
             // piece within reach of the palm, and while it holds
@@ -1893,6 +1939,14 @@
           // grab the world: there is no pinch-drag (hands2 —
           // Rodrigo found it far too sensitive); the
           // controllers' trigger drag is untouched.
+          // hands18: the same arbitration one step earlier —
+          // when middle, ring and pinky have all curled under
+          // 0.78 S the hand is closing into a fist, not
+          // pinching (a pinch is an index-only curl), so the
+          // countdown is cancelled and the press latched
+          // blocked before it can ride the pinch clock into
+          // a teleport on its way to a fist.
+          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && vrHandClosingFist(en)) { en.pinchT0 = 0; en.pinchGateBlock = true; }
           var holdP = 0;
           if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && !en.fist) {
             if (!en.pinchT0) en.pinchT0 = now;

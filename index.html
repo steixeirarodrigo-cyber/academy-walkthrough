@@ -314,7 +314,7 @@
         <details class="vr-details">
           <summary>VR controls</summary>
           <ul class="keys">
-            <li><span><kbd>B</kbd> / <kbd>A</kbd></span> on the right controller: next / previous viewpoint (<kbd>Y</kbd> / <kbd>X</kbd> on the left) — each controller's top shows its own buttons</li>
+            <li><span><kbd>B</kbd> / <kbd>A</kbd></span> on the right controller: hold for 1 second for the next / previous viewpoint (<kbd>Y</kbd> / <kbd>X</kbd> on the left) — the destination plate counts the second down; let go early to cancel</li>
             <li><span><kbd>Sticks</kbd></span> left stick moves; the right stick starts off — click it (press it down) to switch it on or off</li>
             <li><span><kbd>Trigger</kbd></span> beside either conveyor: hold the trigger underneath the controller down to hold a part — let go of the trigger to drop it (the <kbd>A</kbd> button also works: press to grab, press again to let go)</li>
             <li>VR: hold the trigger and pull/push to drag the building — a short hand movement carries it a long way, and your height never changes</li>
@@ -327,7 +327,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands30</p>
+        <p class="alt" id="buildTag">Version: hands31</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -2662,6 +2662,16 @@
         // (hands14) and clears on the next frame — no other
         // plate follows a jump anymore (the landing readout
         // is gone).
+        // hands31: the controller's hold-to-jump (updateVR,
+        // which runs before this pass every frame) feeds the
+        // SAME plate through vrBtnDestTxt / vrBtnDestProg
+        // when no pinch hold is counting — one rendering
+        // path for both, the pinch keeping precedence
+        // exactly as the hands set it above.
+        if (destTxt === null && vrBtnDestTxt) {
+          destTxt = vrBtnDestTxt;
+          destProg = vrBtnDestProg;
+        }
         if (vpDestEl) {
           if (destTxt) {
             if (vpDestEl.textContent !== destTxt) vpDestEl.textContent = destTxt;
@@ -3931,6 +3941,52 @@
       // controller; X and Y sit in the same two spots on the left
       // controller and do the same job there.
       var vrFacePrev = {};
+      // hands31 (Rodrigo, Dec 14, 2026): the face buttons are
+      // HOLD-TO-JUMP now, with the pinch's own semantics —
+      // "segurar B/A por 1s com placa e relógio". One hold
+      // state per direction, stepped by vrBtnHoldStep below:
+      // the same t0/fired pair the pinch keeps per hand
+      // (pinchT0 / pinchFired). vrBtnASpent latches, per
+      // controller hand, an A/X press the press edge spent
+      // on a conveyor part (vrGrabPress), for the whole
+      // press — a spent press never joins the viewpoint
+      // countdown. vrBtnDestTxt / vrBtnDestProg are this
+      // frame's plate text and clock for the hand pass's
+      // plate rendering (re-earned every frame at the top
+      // of updateVR, like vrSqueezeDown).
+      var vrBtnHoldNext = { t0: 0, fired: false };
+      var vrBtnHoldPrev = { t0: 0, fired: false };
+      var vrBtnASpent = {};
+      var vrBtnDestTxt = null;
+      var vrBtnDestProg = null;
+      // One direction of the hold-to-jump, stepped once per
+      // frame from updateVR with the button's LEVEL: the
+      // pinch countdown moved to the buttons. Not down:
+      // the state resets (the pinch's release reset — the
+      // countdown and the fired latch both clear). Down
+      // and already fired: nothing (one hold, one jump).
+      // Down and counting: the destination is named from
+      // the CURRENT viewpoint each frame, exactly as the
+      // pinch names it; at the full VR_PINCH_HOLD_MS the
+      // jump fires once and this frame's plate shows the
+      // name with the clock complete. Returns the plate
+      // text/progress for the frame, or null.
+      function vrBtnHoldStep(st, down, dir, now) {
+        if (!down) { st.t0 = 0; st.fired = false; return null; }
+        if (st.fired) return null;
+        if (!st.t0) st.t0 = now;
+        var holdP = (now - st.t0) / VR_PINCH_HOLD_MS;
+        var destIdx = dir > 0 ?
+          (currentViewpoint + 1) % VIEWPOINTS.length :
+          (currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length;
+        if (holdP >= 1) {
+          st.fired = true;
+          st.t0 = 0;
+          goToViewpoint(destIdx, true);
+          return { txt: VIEWPOINTS[destIdx].name, prog: 1 };
+        }
+        return { txt: VIEWPOINTS[destIdx].name, prog: holdP };
+      }
       // Right thumbstick on/off (Rodrigo, Dec 12): the right stick
       // starts DISABLED, so visitors new to VR never turn or glide
       // by accident; clicking the right stick — pressing it
@@ -4116,9 +4172,15 @@
         // fist path is never gated by a stale level
         vrSqueezeDown.left = false;
         vrSqueezeDown.right = false;
+        // hands31: the same re-earning for the button
+        // hold's plate values — updateVR's hold steps
+        // below set them for this frame, and the hand
+        // pass at the end of this call renders them
+        vrBtnDestTxt = null;
+        vrBtnDestProg = null;
         var moveX = 0, moveY = 0, turnX = 0;
         var leftActive = false, rightY = 0;
-        var btnNext = false, btnPrev = false;
+        var btnNextDown = false, btnPrevDown = false;
         for (var i = 0; i < session.inputSources.length; i++) {
           var src = session.inputSources[i];
           if (!src.gamepad) continue;
@@ -4133,19 +4195,26 @@
           // Face buttons, read for EVERY source before the stick
           // handling and whatever its handedness, so no controller
           // layout can skip them: B (right hand) / Y (left hand)
-          // advances to the NEXT viewpoint, A / X goes back to the
-          // PREVIOUS one — one jump per press, wrapping around.
+          // is the NEXT viewpoint, A / X the PREVIOUS one —
+          // hands31: held for a second to jump (the hold steps
+          // below), wrapping around.
           var hand = src.handedness || "none";
           var fA = vrFaceDown(gp, "a");
           var fB = vrFaceDown(gp, "b");
-          if (fB && !vrFacePrev[hand + "B"]) btnNext = true;
+          if (fB) btnNextDown = true;
           // the lower button beside the conveyor also grabs or
           // releases a part with THIS controller's hand (the trigger
           // underneath, handled just below, is the main way) — that
           // press is spent on the part; only when no part is in
           // reach (and the hand is empty) does A keep its usual job
-          // of going back to the previous viewpoint
-          if (fA && !vrFacePrev[hand + "A"] && (src.hand || !vrGrabPress(hand))) btnPrev = true;
+          // of going back to the previous viewpoint. The edge
+          // spends itself exactly once, as it always has; hands31
+          // latches the outcome (vrBtnASpent) for the whole press,
+          // so a spent press never starts the countdown late.
+          if (fA && !vrFacePrev[hand + "A"])
+            vrBtnASpent[hand] = src.hand ? false : vrGrabPress(hand);
+          if (!fA) vrBtnASpent[hand] = false;
+          if (fA && !vrBtnASpent[hand]) btnPrevDown = true;
           vrFacePrev[hand + "B"] = fB;
           vrFacePrev[hand + "A"] = fA;
           // the trigger underneath this controller (the squeeze /
@@ -4207,14 +4276,19 @@
         // glides forward/back — only while the right stick is on
         // (rightY stays 0 while it is off)
         if (!leftActive && !moveX && !moveY) moveY = rightY;
-        // viewpoint jumps from the controller buttons: instant (no
-        // screen fade — there is no 2D screen inside the headset),
-        // wrapping around the list at both ends
-        if (btnNext) {
-          goToViewpoint((currentViewpoint + 1) % VIEWPOINTS.length, true);
-        } else if (btnPrev) {
-          goToViewpoint((currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length, true);
-        }
+        // viewpoint jumps from the controller buttons: hands31
+        // — hold-to-jump, the pinch's semantics on the buttons
+        // (Rodrigo: "segurar B/A por 1s com placa e
+        // relógio"). Each direction steps on its own state,
+        // as the two hands' pinches do; the plate shows the
+        // direction stepped last (previous), as the later
+        // hand's plate wins in the hand pass. The hand pass
+        // at the end of this call renders the plate.
+        var btnNow = performance.now();
+        var btnShowNext = vrBtnHoldStep(vrBtnHoldNext, btnNextDown, 1, btnNow);
+        var btnShowPrev = vrBtnHoldStep(vrBtnHoldPrev, btnPrevDown, -1, btnNow);
+        var btnShow = btnShowPrev || btnShowNext;
+        if (btnShow) { vrBtnDestTxt = btnShow.txt; vrBtnDestProg = btnShow.prog; }
         // smooth turn: the right thumbstick rotates the rig
         // continuously — deflection sets the rate, up to ~1.9 rad/s
         // (about 110°/s) at full tilt — so turning feels like the

@@ -334,9 +334,9 @@
       <span class="vb-label">Go to:</span>
       <button type="button" data-vp="0" aria-pressed="false">Lobby</button>
       <button type="button" data-vp="1" aria-pressed="false">Showroom</button>
-      <button type="button" data-vp="2" aria-pressed="false">Training Center</button>
-      <button type="button" data-vp="3" aria-pressed="false">Conference Center</button>
-      <button type="button" data-vp="4" aria-pressed="false">Modular Cell</button>
+      <button type="button" data-vp="2" aria-pressed="false">Learning Center</button>
+      <button type="button" data-vp="3" aria-pressed="false">Collaboration Space</button>
+      <button type="button" data-vp="4" aria-pressed="false">Modular Cells</button>
       <button type="button" data-vp="5" aria-pressed="false">Projects Area</button>
       <button type="button" data-vp="6" aria-pressed="false">3D Print</button>
     </nav>
@@ -1527,12 +1527,27 @@
       // caller skips it); the pinch jump is untouched — a pinch
       // forces the fist off above, which releases the piece
       // first, then counts down as always.
-      var VR_HAND_GRAB_REACH = 0.35;
+      var VR_HAND_GRAB_REACH = 0.80;
+      // hands17: a piece taken from up to 0.80 m away glides
+      // to the grip over this long (the grab anchor lerps
+      // from the piece's pose to the palm) instead of snapping
+      var VR_HAND_GRAB_GLIDE_MS = 220;
       var vrGrabV = new THREE.Vector3();
       var vrGrabQ = new THREE.Quaternion();
       // the part this hand holds BY FIST, if any (vrFindHeld
       // finds any hold of this hand; the via keeps the fist's
       // hold distinct from a controller's on the same side)
+      // hands17: is this side's physical controller the
+      // live input right now? A hand holding a controller is
+      // a permanent fist to the classifier, and both grab
+      // paths share vrFindHeld — the fist path must never
+      // compete with the controller for the same hand
+      function vrControllerHeld(hand) {
+        for (var i = 0; i < vrHands.length; i++) {
+          if (vrHands[i].handedness === hand && vrHands[i].connected) return true;
+        }
+        return false;
+      }
       function vrHandFistHeld(en) {
         if (en.handedness !== "left" && en.handedness !== "right") return null;
         var h = vrFindHeld(en.handedness);
@@ -1546,7 +1561,7 @@
       // take the nearest loose piece within reach of the palm —
       // the controller grab's rules (vrTryGrab) with the palm as
       // the reach point and the tote props included
-      function vrHandTryGrab(en) {
+      function vrHandTryGrab(en, now) {
         en.palm.getWorldPosition(vrGrabV);
         var best = null, bestD = VR_HAND_GRAB_REACH, bestProp = false;
         var i, p, c, dx, dy, dz, d;
@@ -1591,6 +1606,12 @@
         best.heldBy = en.handedness;
         best.heldEntry = { grip: en.grabAnchor };
         best.heldVia = "fist";
+        // hands17: the glide starts from the piece's own
+        // pose (see vrHandGrabTick)
+        if (!en.grabGlideFromP) { en.grabGlideFromP = new THREE.Vector3(); en.grabGlideFromQ = new THREE.Quaternion(); }
+        en.grabGlideFromP.copy(best.group.position);
+        en.grabGlideFromQ.copy(best.group.quaternion);
+        en.grabGlideT0 = now;
         best.claimed = false;
         best.staged = false;
         return true;
@@ -1601,20 +1622,42 @@
       // false whenever the hand is pinching or the visibility
       // gate fails, so a pinch, an unseen hand and an opened
       // hand all release through the same line.
-      function vrHandGrabTick(en) {
+      function vrHandGrabTick(en, now) {
         if (en.handedness !== "left" && en.handedness !== "right") return false;
+        // hands17: while this side's controller is connected
+        // it owns the hand's grabs — a hand wrapped around a
+        // controller is a permanent fist, and the fist path
+        // taking the part first left the squeeze holding
+        // nothing (vrFindHeld is shared, and the trigger
+        // cannot release a fist-held part)
+        if (vrControllerHeld(en.handedness)) {
+          if (vrHandFistHeld(en)) vrHandReleaseFist(en);
+          return false;
+        }
         // the anchor rides the palm's world transform, so the
         // stations' held-follow (which reads heldEntry.grip's
-        // world pose) carries the piece with the hand
+        // world pose) carries the piece with the hand; for
+        // the first VR_HAND_GRAB_GLIDE_MS after a take the
+        // anchor instead lerps from the piece's own pose to
+        // the palm, so a piece taken from 0.80 m away glides
+        // into the hand instead of snapping
         if (en.palm.visible) {
           en.palm.getWorldPosition(vrGrabV);
-          en.grabAnchor.position.copy(vrGrabV);
           en.palm.getWorldQuaternion(vrGrabQ);
-          en.grabAnchor.quaternion.copy(vrGrabQ);
+          if (en.grabGlideT0 && now - en.grabGlideT0 < VR_HAND_GRAB_GLIDE_MS) {
+            var gk = (now - en.grabGlideT0) / VR_HAND_GRAB_GLIDE_MS;
+            gk = 1 - (1 - gk) * (1 - gk);
+            en.grabAnchor.position.lerpVectors(en.grabGlideFromP, vrGrabV, gk);
+            en.grabAnchor.quaternion.slerpQuaternions(en.grabGlideFromQ, vrGrabQ, gk);
+          } else {
+            en.grabGlideT0 = 0;
+            en.grabAnchor.position.copy(vrGrabV);
+            en.grabAnchor.quaternion.copy(vrGrabQ);
+          }
         }
         var held = vrHandFistHeld(en);
         if (en.fist) {
-          if (!held && en.palm.visible && vrHandTryGrab(en)) held = vrHandFistHeld(en);
+          if (!held && en.palm.visible && vrHandTryGrab(en, now)) held = vrHandFistHeld(en);
         } else if (held) {
           vrHandReleaseFist(en);
           held = null;
@@ -1782,7 +1825,17 @@
             // frozen pose reads as an open hand (and drops
             // its anchor below), so a lost or unseen hand
             // can never rotate the view
-            var fistNow = (en.pinching || !gateOk) ? false : vrHandFistState(en, en.fist);
+            // hands17: the classifier alone decides the fist
+            // whenever the gate passes — a real, fully curled
+            // fist brings the thumb tip next to the index tip
+            // and three.js reports it as pinching, which used
+            // to force the fist (and the fist grab) off even
+            // though all four fingers are curled. A real pinch
+            // still reads classifier-false (only the index
+            // curls), so the hands4 stuck-latch case stays
+            // impossible; the countdown below is suppressed
+            // while the hand is a fist.
+            var fistNow = !gateOk ? false : vrHandFistState(en, en.fist);
             if (fistNow !== null) {
               en.fist = fistNow;
             }
@@ -1794,7 +1847,7 @@
             // piece in reach the turn works exactly as before.
             // Guarded for the hand-module mock, which has no
             // stations to grab from.
-            var fistHolding = (typeof beltParts !== "undefined") ? vrHandGrabTick(en) : false;
+            var fistHolding = (typeof beltParts !== "undefined") ? vrHandGrabTick(en, now) : false;
             if (en.fist && wrist && !fistHolding) {
               if (!en.fistAnchored) {
                 en.fistAnchor.copy(wrist.position);
@@ -1841,7 +1894,7 @@
           // Rodrigo found it far too sensitive); the
           // controllers' trigger drag is untouched.
           var holdP = 0;
-          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock) {
+          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && !en.fist) {
             if (!en.pinchT0) en.pinchT0 = now;
             holdP = (now - en.pinchT0) / VR_PINCH_HOLD_MS;
             // the viewpoint this hold jumps to (right pinch =
@@ -1968,17 +2021,18 @@
       /* ================= player state ================================ */
       var EYE = 1.7, RADIUS = 0.32;
       var BOUNDS = { minX: -61, maxX: 17, minZ: -13.5, maxZ: 59 };
-      // Start in the lower (southeast) corner of the Lobby, back in
-      // the corner itself: in the model the Matt figure stands at
-      // about X 4.7, Z -9.9, beside the Lobby logo wall. The corner
-      // spot at X 11.5, Z -12.8 is clear floor (verified against the
-      // export's geometry), about 7.4 m from Matt, and its yaw looks
-      // northwest straight at him — with almost the whole Lobby in
-      // frame and, beyond Matt, the Academy opening out to the west:
-      // the robot dog's patrol and the humanoid's cell sit ~10-25°
-      // off this same axis, inside the view. R / Back to start and
-      // the VR spawn both return to this same corner and facing.
-      var SPAWN = { x: 11.5, z: -12.8, yaw: 1.974 };
+      // Start ON viewpoint 1 (Lobby) — hands17 (Dec 13, 2026):
+      // Rodrigo, testing hands16 on the Quest, found the visitor
+      // still started at the old southeast corner spot (X 11.5,
+      // Z -12.8). SPAWN is now exactly VIEWPOINTS[0] below: the
+      // middle of the Lobby room, X 8.13, Z -9.15 (the room's
+      // centre; free floor X 4.25..12.0 by Z -13.15..-4.9),
+      // keeping the same yaw 1.974 — into the room, toward the
+      // desk and the south opening. The Walk player starts here,
+      // the VR spawn sets the rig from this same constant, and
+      // R / Back to start goes to viewpoint 0, so every entry
+      // lands on the Lobby point.
+      var SPAWN = { x: 8.13, z: -9.15, yaw: 1.974 };
       var player = { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, pitch: 0 };
 
       /* ================= viewpoints ==================================
@@ -1991,20 +2045,21 @@
          every spot was verified clear floor with the page's own
          collision test. Each yaw aims at its named subject:
          1 Lobby: the MIDDLE of the Lobby room (the far-east top
-           room; the spawn corner SPAWN stays the R / VR spawn,
-           but this stop stands at the room's centre, computed
-           from the model's collision map: free floor X 4.25..12.0
-           by Z -13.15..-4.9). Facing keeps the spawn yaw — into
-           the room, toward the desk and the south opening.
+           room; since hands17 SPAWN is this very stop — the load
+           spawn, the VR spawn and this stop are one spot, at the
+           room's centre, computed from the model's collision
+           map: free floor X 4.25..12.0 by Z -13.15..-4.9).
+           Facing: yaw 1.974 — into the room, toward the desk
+           and the south opening.
          2 Showroom: east floor by the white showroom cells,
            facing SOUTH at the displays (aimed at their centroid
            ~(6.28, 2.52)).
-         3 Training Center: center-right floor by the black
+         3 Learning Center: center-right floor by the black
            equipment stand, facing the Spot robot at its home
            (-6.29, 0) (dog home per the patrol code).
-         4 Conference Center: center open floor, facing NORTH
+         4 Collaboration Space: center open floor, facing NORTH
            (yaw 0) toward the enclosed rooms.
-         5 Modular Cell: inside the green zone just north of the
+         5 Modular Cells: inside the green zone just north of the
            belt station's middle, facing WEST at the yellow FANUC
            arms on the oval conveyor (midpoint ~(-47.2, -6.45)) —
            a distant watch point, on purpose ("De 5 olha de
@@ -2015,17 +2070,19 @@
            grab (below) is anchored here, where the pieces pass
            in front of the visitor.
          7 3D Print: west lab floor south of the loop, facing
-           NORTH toward the sorting loop (same centre aim).
+           NORTH toward the sorting loop (same centre aim;
+           hands17: stepped 1.5 m back along the facing axis,
+           same yaw — the aim at the loop centre is unchanged).
          (Order note: 3 and 4 were swapped at Rodrigo's request —
-         Training Center is stop 3, Conference Center stop 4.) */
+         Learning Center is stop 3, Collaboration Space stop 4.) */
       var VIEWPOINTS = [
         { name: "Lobby",            x: 8.13,   z: -9.15, yaw: 1.974 },
         { name: "Showroom",         x: 5.29,   z: -2.01, yaw: -2.926 },
-        { name: "Training Center",  x: -13.57, z: -0.96, yaw: -1.702 },
-        { name: "Conference Center", x: -21.98, z: -0.49, yaw: 0 },
-        { name: "Modular Cell",     x: -34.96, z: -1.54, yaw: 1.189 },
+        { name: "Learning Center", x: -13.57, z: -0.96, yaw: -1.702 },
+        { name: "Collaboration Space", x: -21.98, z: -0.49, yaw: 0 },
+        { name: "Modular Cells",    x: -34.96, z: -1.54, yaw: 1.189 },
         { name: "Projects Area",    x: -42.06, z: -4.42, yaw: 1.204 },
-        { name: "3D Print",         x: -50.23, z: 2.34,  yaw: -0.348 }
+        { name: "3D Print",         x: -50.74, z: 3.75,  yaw: -0.348 }
       ];
       var currentViewpoint = 0;
 
@@ -3052,7 +3109,7 @@
             // below wakes up.
             optionalFeatures: ["local-floor", "bounded-floor", "hand-tracking"]
           }).then(function (session) {
-            // Spawn in the Lobby facing Matt. With local-floor the rig
+            // Spawn on the Lobby viewpoint (SPAWN). With local-floor the rig
             // stands on the virtual floor (y = 0); with the plain
             // "local" fallback the origin sits at eye height, so the
             // rig is lifted to put the eyes ~1.65 m above the floor.
@@ -3341,7 +3398,7 @@
           // press is spent on the part; only when no part is in
           // reach (and the hand is empty) does A keep its usual job
           // of going back to the previous viewpoint
-          if (fA && !vrFacePrev[hand + "A"] && !vrGrabPress(hand)) btnPrev = true;
+          if (fA && !vrFacePrev[hand + "A"] && (src.hand || !vrGrabPress(hand))) btnPrev = true;
           vrFacePrev[hand + "B"] = fB;
           vrFacePrev[hand + "A"] = fA;
           // the trigger underneath this controller (the squeeze /
@@ -3354,7 +3411,7 @@
           // the usual release path, so the part drops where it is
           // or resumes its conveyor. The A/X press beside the
           // conveyor keeps working as a press-toggle second way.
-          vrTriggerHold(hand, vrTriggerDown(gp));
+          if (!src.hand) vrTriggerHold(hand, vrTriggerDown(gp));
           // the INDEX (top) trigger of this same controller, read
           // separately: while it is held (and this hand is not
           // holding a conveyor part) it drags the world itself —
@@ -7028,10 +7085,15 @@
         // ---- every part authored on the belt goes back on it, --
         // ---- circulating now: the Dec_05 export stocks the loop
         // ---- with seventeen copies of the three parts, spread
-        // ---- along both straights, and all seventeen ride ------
+        // ---- along both straights; the twelve glass panels ride
+        // ---- (hands17: the five tan discs stay off the belt) ---
         if (ovalTemplates.length) {
           for (i = 0; i < OVAL_INSTANCES.length; i++) {
             var ins = OVAL_INSTANCES[i];
+            // hands17: the flat tan discs (tpl 2) no longer
+            // ride the loop — they sat on the belt in front of
+            // the arms and blocked the view of the belt running
+            if (ins.tpl === 2) continue;
             spawnOvalPart(ovalNearestS(ins.ox, ins.oz).s, ins.tpl, 0);
           }
         }

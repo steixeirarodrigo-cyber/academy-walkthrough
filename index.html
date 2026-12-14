@@ -191,16 +191,8 @@
         font-size: 15px; line-height: 1.5; text-align: center; display: none;
       }
       #vpDest.show { display: block; }
-      /* hands19: the hand-debug mirror in the 2D menu */
-      #handDebug {
-        position: fixed; left: 12px; bottom: 76px; z-index: 30;
-        max-width: min(460px, calc(100vw - 24px)); padding: 8px 10px; display: none;
-      }
-      #handDebug.show { display: block; }
-      #handDebug pre {
-        margin: 0; font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace;
-        white-space: pre-wrap; color: #eaf2f8;
-      }
+      /* hands25: the hand-debug mirror's CSS went
+         with the mirror (see the sampler below) */
       #startCard .alt { margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: #93a9bb; text-align: center; }
       #startCard .alt button {
         appearance: none; background: none; border: 0; cursor: pointer; font: inherit;
@@ -335,7 +327,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands24</p>
+        <p class="alt" id="buildTag">Version: hands25</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -372,7 +364,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
         Enter VR
       </button>
-      <button id="handDbgBtn" type="button" aria-pressed="true">Hand debug</button>
     </nav>
 
     <button id="menuToggle" class="plate" type="button" aria-pressed="false" aria-label="Hide menu">
@@ -383,7 +374,6 @@
 
     <div id="vrMsg" class="plate" role="status"></div>
     <div id="vpDest" class="plate" role="status"></div>
-    <div id="handDebug" class="plate" role="status"><pre id="handDebugPre">Hand debug: no hand data yet.</pre></div>
 
     <div id="stick" aria-hidden="true"><div id="stickKnob"></div></div>
     <div id="lookPad" aria-hidden="true"></div>
@@ -1239,7 +1229,15 @@
       // build adds, writes hand state — the dbg* fields are
       // the sampler's own bookkeeping.
       window.__handDebugLog = [];
-      window.__handDebug = { on: true, lastEvent: "-", activeSide: null, state: null, plate: null };
+      // hands25: the readout's UI is gone (Rodrigo,
+      // live Dec 13, 2026: "já dá pra tirar a caixa"
+      // — the grab works, the box has done its job).
+      // What stays is invisible: this state object,
+      // the rolling event log above and the sampler
+      // that feeds them, so the hand path remains
+      // diagnosable from the console. No plate, no
+      // mirror, no toggle — nothing renders.
+      window.__handDebug = { lastEvent: "-", activeSide: null, state: null };
       function vrDbgLog(now, ev, hand, msg) {
         var L = window.__handDebugLog || (window.__handDebugLog = []);
         L.push({ t: Math.round(now), ev: ev, hand: hand || null, msg: msg || "" });
@@ -1373,35 +1371,13 @@
         en.dbgRejKey = key;
         vrDbgLog(now, "grab rejected", en.handedness, msg);
       }
-      var vrDbgPlate = vrMakeTextPlate(0.56, 0.35, 1024, 640);
-      // hands21: centre of the view, not centre-top —
-      // Rodrigo had to look up at the hands20 spot
-      vrDbgPlate.mesh.position.set(0, 0.02, -1.1);
-      window.__handDebug.plate = vrDbgPlate;
-      function vrDbgDraw(lines) {
-        var key = lines.join("\n");
-        if (vrDbgPlate.key === key) { vrDbgPlate.mesh.visible = true; return; }
-        vrDbgPlate.key = key;
-        var g = vrDbgPlate.ctx, W = vrDbgPlate.cv.width, H = vrDbgPlate.cv.height;
-        g.clearRect(0, 0, W, H);
-        g.beginPath();
-        if (g.roundRect) g.roundRect(3, 3, W - 6, H - 6, 28);
-        else g.rect(3, 3, W - 6, H - 6);
-        g.fillStyle = "rgba(13, 27, 38, 0.88)";
-        g.fill();
-        g.lineWidth = 3;
-        g.strokeStyle = "rgba(255, 255, 255, 0.28)";
-        g.stroke();
-        g.fillStyle = "#eaf2f8";
-        g.textAlign = "left";
-        g.textBaseline = "top";
-        for (var i = 0; i < lines.length; i++) {
-          g.font = (i === 0 || i === 6 || i === 12 ? "700 " : "") + (i === 6 || i === 12 ? "40px " : "36px ") + "ui-monospace, Menlo, Consolas, monospace";
-          g.fillText(lines[i], 26, 16 + i * 46);
-        }
-        vrDbgPlate.tx.needsUpdate = true;
-        vrDbgPlate.mesh.visible = true;
-      }
+      // hands25: no debug plate is created any more
+      // (hands19 built it, hands20/21 moved it; the
+      // sampler below no longer draws)
+      // hands25: vrDbgDraw went with the plate it
+      // drew on — the sampler below still computes
+      // the same lines into the state object, where
+      // no surface reads them
       var vrDbgPrevDest = null;
       // the per-frame diagnostics sampler, called at the
       // end of updateVRRealHands with that pass's clock and
@@ -1458,7 +1434,7 @@
           if (alt && alt.tracked) active = alt;
         }
         D.activeSide = active ? active.handedness : null;
-        var lines = ["HAND DEBUG - hands24"];
+        var lines = ["HAND DEBUG - hands25"];
         var st = { fist: false, ratios: null, mean: null, joints: null, s: null, pinching: false, pinchAge: 0, blocked: false,
                    gate: false, ctrl: false, ctrlVeto: false, palm: false, near: null, held: false,
                    raw: null, grab: "", lastEvent: D.lastEvent };
@@ -1537,29 +1513,14 @@
         lines.push("LAST " + D.lastEvent);
         st.lines = lines;
         D.state = st;
-        if (D.on) vrDbgDraw(lines); else vrDbgPlate.mesh.visible = false;
-        var pre = document.getElementById("handDebugPre");
-        if (pre) {
-          var txt = lines.join("\n");
-          if (pre.textContent !== txt) pre.textContent = txt;
-        }
+        // hands25: nothing renders the lines any
+        // more (no plate, no mirror) — they live on
+        // in st.lines / D.state, for the console only
       }
-      // the "Hand debug" toggle in the bottom bar: flips
-      // both panels (the in-headset plate and the 2D
-      // mirror); the event log keeps recording either way
-      var vrDbgBtn = document.getElementById("handDbgBtn");
-      var vrDbgEl = document.getElementById("handDebug");
-      function vrDbgApply() {
-        var on = window.__handDebug.on;
-        if (vrDbgBtn) vrDbgBtn.setAttribute("aria-pressed", on ? "true" : "false");
-        if (vrDbgEl) vrDbgEl.classList.toggle("show", on);
-        if (!on) vrDbgPlate.mesh.visible = false;
-      }
-      if (vrDbgBtn) vrDbgBtn.addEventListener("click", function () {
-        window.__handDebug.on = !window.__handDebug.on;
-        vrDbgApply();
-      });
-      vrDbgApply();
+      // hands25: the "Hand debug" toggle went with
+      // the panels it flipped; the log and the
+      // sampler run unconditionally, as they always
+      // did underneath it
 
       // hands4: finger plumpness — the WebXR joint radii read
       // thin on the Quest ("os dedinhos estão muito fininhos"),
@@ -2009,8 +1970,16 @@
       // caller skips it); the pinch jump is untouched — a pinch
       // forces the fist off above, which releases the piece
       // first, then counts down as always.
-      var VR_HAND_GRAB_REACH = 0.80;
-      // hands17: a piece taken from up to 0.80 m away glides
+      // hands25: 0.40 m — Rodrigo's final tuning
+      // (live Dec 13, 2026, 23:22, with the grab
+      // working on his Quest: "Você pode passar ele
+      // para 0.4 metro"). Everything that quotes the
+      // reach — the GRAB/NEAR verdicts, the rejection
+      // log, the fist-turn suppression radius — reads
+      // this one constant, so they all follow together
+      // and "near" can never diverge from "grabbable".
+      var VR_HAND_GRAB_REACH = 0.40;
+      // hands17: a piece taken from up to 0.40 m away glides
       // to the grip over this long (the grab anchor lerps
       // from the piece's pose to the palm) instead of snapping
       var VR_HAND_GRAB_GLIDE_MS = 220;
@@ -2148,7 +2117,7 @@
         // world pose) carries the piece with the hand; for
         // the first VR_HAND_GRAB_GLIDE_MS after a take the
         // anchor instead lerps from the piece's own pose to
-        // the palm, so a piece taken from 0.80 m away glides
+        // the palm, so a piece taken from 0.40 m away glides
         // into the hand instead of snapping
         if (en.palm.visible) {
           en.palm.getWorldPosition(vrGrabV);

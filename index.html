@@ -335,7 +335,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands19</p>
+        <p class="alt" id="buildTag">Version: hands20</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1318,8 +1318,8 @@
         en.dbgRejKey = key;
         vrDbgLog(now, "grab rejected", en.handedness, msg);
       }
-      var vrDbgPlate = vrMakeTextPlate(0.42, 0.315, 768, 576);
-      vrDbgPlate.mesh.position.set(-0.44, -0.33, -1.1);
+      var vrDbgPlate = vrMakeTextPlate(0.56, 0.35, 1024, 640);
+      vrDbgPlate.mesh.position.set(0, 0.58, -1.1);
       window.__handDebug.plate = vrDbgPlate;
       function vrDbgDraw(lines) {
         var key = lines.join("\n");
@@ -1339,8 +1339,8 @@
         g.textAlign = "left";
         g.textBaseline = "top";
         for (var i = 0; i < lines.length; i++) {
-          g.font = (i === 0 ? "700 " : "") + "27px ui-monospace, Menlo, Consolas, monospace";
-          g.fillText(lines[i], 22, 16 + i * 40);
+          g.font = (i === 0 || i === 3 ? "700 " : "") + (i === 3 ? "40px " : "36px ") + "ui-monospace, Menlo, Consolas, monospace";
+          g.fillText(lines[i], 26, 20 + i * 54);
         }
         vrDbgPlate.tx.needsUpdate = true;
         vrDbgPlate.mesh.visible = true;
@@ -1401,8 +1401,8 @@
           if (alt && alt.tracked) active = alt;
         }
         D.activeSide = active ? active.handedness : null;
-        var lines = ["HAND DEBUG - hands19"];
-        var st = { fist: false, ratios: null, pinching: false, pinchAge: 0, blocked: false,
+        var lines = ["HAND DEBUG - hands20"];
+        var st = { fist: false, ratios: null, mean: null, pinching: false, pinchAge: 0, blocked: false,
                    gate: false, ctrl: false, palm: false, near: null, held: false,
                    lastEvent: D.lastEvent };
         if (!active || !active.tracked) {
@@ -1414,12 +1414,14 @@
           var heldH = (typeof beltParts !== "undefined") ? vrHandFistHeld(active) : null;
           var near = active.palm.visible ? vrDbgPeek(active) : null;
           var age = active.pinchT0 ? Math.max(0, Math.round(now - active.pinchT0)) : 0;
-          st.fist = !!active.fist; st.ratios = r; st.pinching = !!active.pinching;
+          var mean = r ? (r["index-finger"] + r["middle-finger"] + r["ring-finger"] + r["pinky-finger"]) / 4 : null;
+          st.fist = !!active.fist; st.ratios = r; st.mean = mean; st.pinching = !!active.pinching;
           st.pinchAge = age; st.blocked = !!active.pinchGateBlock; st.gate = !!active.dbgGate;
           st.ctrl = vrControllerHeld(active.handedness); st.palm = !!active.palm.visible;
           st.near = near; st.held = !!heldH;
           lines.push("HAND " + active.handedness);
-          lines.push("FIST " + (active.fist ? "TRUE" : "false") + "  (enter < 0.68, exit > 0.80)");
+          lines.push("FIST " + (active.fist ? "TRUE" : "false") + "  (enter < 0.85, exit > 0.95)");
+          lines.push(mean !== null ? "MEAN " + mean.toFixed(2) : "MEAN -");
           lines.push(r ? " idx " + r["index-finger"].toFixed(2) + "  mid " + r["middle-finger"].toFixed(2) +
                          "  rng " + r["ring-finger"].toFixed(2) + "  pky " + r["pinky-finger"].toFixed(2)
                        : " ratios unavailable (joints / S)");
@@ -1587,48 +1589,55 @@
       var VR_FIST_FINGERS = ["index-finger", "middle-finger", "ring-finger", "pinky-finger"];
       // closing-into-a-fist detector (hands18): a pinch is an
       // INDEX-ONLY curl — the thumb meets the index while the
-      // other three fingers stay open. When middle, ring AND
-      // pinky have all curled under 0.78 S the hand is closing
-      // into a fist, not pinching, whatever the thumb is doing
+      // other three fingers stay open. When the other three
+      // have curled well in, the hand is closing into a
+      // fist, not pinching, whatever the thumb is doing
       // (on a real close the thumb meets the index early, so
       // three.js reports the pinch long before the fist
       // exists). The pinch countdown in updateVRRealHands
       // consults this to cancel itself. Returns false when
       // the joints it needs are unavailable.
+      // hands20: average-based like the classifier — the
+      // MEAN of middle+ring+pinky under 0.90 S (was: every
+      // one under 0.78 S, calibrated on the probe hand and
+      // never reached by Rodrigo's real hand).
       function vrHandClosingFist(en) {
         var wristJ = vrHandJoint(en, "wrist");
         var midJ = vrHandJoint(en, "middle-finger-metacarpal");
         if (!wristJ || !midJ) return false;
         var S = wristJ.position.distanceTo(midJ.position);
         if (!(S > 0.04 && S < 0.16)) return false;
-        var lim = 0.78 * S;
         var names = ["middle-finger", "ring-finger", "pinky-finger"];
+        var sum = 0;
         for (var f = 0; f < names.length; f++) {
           var baseJ = vrHandJoint(en, names[f] + "-metacarpal");
           var tipJ = vrHandJoint(en, names[f] + "-tip");
           if (!baseJ || !tipJ) return false;
-          if (baseJ.position.distanceTo(tipJ.position) > lim) return false;
+          sum += baseJ.position.distanceTo(tipJ.position);
         }
-        return true;
+        return sum / (names.length * S) < 0.90;
       }
       // fist classifier (hands3): is this hand closed into a
-      // fist? All four fingertips curled toward their own
-      // knuckle (metacarpal) joints, read from the RAW joint
-      // poses. Distances are normalised by the hand's own
-      // size — S = wrist -> middle knuckle — so the thresholds
-      // fit any hand: an open finger's tip sits ~0.95 S from
-      // its knuckle, a fully curled one ~0.35 S. Hysteresis:
-      // entering needs every tip under 0.68 S; once in, the
-      // fist holds until some tip passes 0.80 S — the state
-      // cannot flicker mid-gesture. (hands18: entry was
-      // 0.58 / exit 0.72 through hands17, but the suite's
-      // progressive-curl replay measured a natural air-grab
-      // ending at ~0.66 S — it never entered the fist at
-      // 0.58, so the grab never fired. A pinch can still
-      // never satisfy it (in a pinch only the index curls,
-      // and only to ~0.6 S, while the other three fingers
-      // stay open), and an open relaxed hand sits far above
-      // both thresholds.)
+      // fist? Read from the RAW joint poses: each fingertip's
+      // distance to its own knuckle (metacarpal), normalised
+      // by the hand's own size — S = wrist -> middle knuckle.
+      // hands20: AVERAGE-based and much looser. The rule is
+      // now the MEAN of the four ratios: the fist ENTERS
+      // when the mean is under 0.85 S and EXITS when it
+      // passes 0.95 S (hysteresis between, so the state
+      // cannot flicker mid-gesture). Why: the hands19 live
+      // diagnosis — on Rodrigo's real Quest hand the FIST
+      // read FALSE through a whole full fist, because the
+      // old per-finger rule (hands18: EVERY tip under
+      // 0.68 S to enter, any tip past 0.80 S to exit;
+      // 0.58 / 0.72 through hands17) was calibrated on the
+      // synthetic probe hand; a real hand's mean over a
+      // full fist lands ~0.7-0.85 while its worst finger
+      // may never beat 0.68. The guards still hold: a real
+      // open hand sits ~1.0, a relaxed hand ~0.93, and a
+      // pinch-only pose (index curled, the other three
+      // open) averages ~0.93+ — all above the 0.85 entry,
+      // so none of them reads as a fist.
       // Returns null when the joints it needs are unavailable
       // (the caller then keeps the previous state).
       function vrHandFistState(en, wasFist) {
@@ -1637,14 +1646,15 @@
         if (!wristJ || !midJ) return null;
         var S = wristJ.position.distanceTo(midJ.position);
         if (!(S > 0.04 && S < 0.16)) return null;
-        var lim = (wasFist ? 0.80 : 0.68) * S;
+        var sum = 0;
         for (var f = 0; f < VR_FIST_FINGERS.length; f++) {
           var baseJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-metacarpal");
           var tipJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-tip");
           if (!baseJ || !tipJ) return null;
-          if (baseJ.position.distanceTo(tipJ.position) > lim) return false;
+          sum += baseJ.position.distanceTo(tipJ.position);
         }
-        return true;
+        var mean = sum / (VR_FIST_FINGERS.length * S);
+        return wasFist ? mean <= 0.95 : mean < 0.85;
       }
       var vrGateV = new THREE.Vector3();
       var vrGateF = new THREE.Vector3();
@@ -2205,9 +2215,10 @@
           // Rodrigo found it far too sensitive); the
           // controllers' trigger drag is untouched.
           // hands18: the same arbitration one step earlier —
-          // when middle, ring and pinky have all curled under
-          // 0.78 S the hand is closing into a fist, not
-          // pinching (a pinch is an index-only curl), so the
+          // when middle, ring and pinky have curled in (their
+          // mean under 0.90 S since hands20) the hand is
+          // closing into a fist, not pinching (a pinch is an
+          // index-only curl), so the
           // countdown is cancelled and the press latched
           // blocked before it can ride the pinch clock into
           // a teleport on its way to a fist.

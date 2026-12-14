@@ -335,7 +335,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands21</p>
+        <p class="alt" id="buildTag">Version: hands22</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1248,26 +1248,81 @@
           window.__handDebug.lastEvent = ev + (hand ? " (" + hand + ")" : "") + (msg ? ": " + msg : "");
         }
       }
-      // the fist classifier's own measure, read-only: each
-      // fingertip's distance to its own knuckle, normalised
-      // by S (wrist -> middle knuckle). Null exactly when
-      // vrHandFistState would return null (joints missing
-      // or S implausible) and the caller keeps the previous
-      // state.
-      function vrDbgRatios(en) {
+      // hands22: THE MEASURE — one helper for the panel,
+      // the fist classifier and the closing-fist
+      // detector, so the three can never disagree again.
+      //
+      // The live hands21 test (Rodrigo's Quest, Dec 13,
+      // 2026): JOINTS read 25/25 — hands21's live-frame
+      // fix worked, every pose arrived — yet MEAN still
+      // read "ratios unavailable" and FIST never fired.
+      // The failure was INSIDE this computation: S was
+      // measured wrist -> "middle-finger-metacarpal",
+      // and in the WebXR hand skeleton the *-metacarpal
+      // joint is the BASE of the metacarpal bone — the
+      // carpometacarpal joint, a couple of centimetres
+      // from the wrist (the knuckle is
+      // *-phalanx-proximal). Real S therefore came out
+      // ~0.02 m, under the 0.04 floor of the
+      // plausibility band below, and every read nulled
+      // with a full joint set present. (The synthetic
+      // probe never saw it: its fixtures put the
+      // "metacarpal" joints at the knuckles.)
+      //
+      // The measure now (every joint by its real name):
+      // S = wrist -> middle-finger phalanx-proximal —
+      // the middle knuckle, ~0.09-0.10 m on a real
+      // hand; the 0.04-0.16 band stands — and each
+      // finger's ratio is its tip's distance to its
+      // own knuckle (phalanx-proximal) divided by the
+      // finger's own bone-arc length through its
+      // intermediate and distal joints. The arc is
+      // curl-invariant (bone lengths do not change),
+      // so the ratio is a pure curl measure: 1.00 on
+      // an open hand whatever the finger's length (the
+      // old single-S normalisation read a real open
+      // pinky at ~0.65 and a real open-hand mean at
+      // ~0.81 — under the fist entry), ~0.95 relaxed,
+      // and falling as the finger folds. Null exactly
+      // when a needed joint is missing or S is
+      // implausible; the caller then keeps the
+      // previous state.
+      function vrHandRatios(en) {
         var wristJ = vrHandJoint(en, "wrist");
-        var midJ = vrHandJoint(en, "middle-finger-metacarpal");
-        if (!wristJ || !midJ) return null;
-        var S = wristJ.position.distanceTo(midJ.position);
+        var midK = vrHandJoint(en, "middle-finger-phalanx-proximal");
+        if (!wristJ || !midK) return null;
+        var S = wristJ.position.distanceTo(midK.position);
         if (!(S > 0.04 && S < 0.16)) return null;
-        var out = {};
+        var ratios = {};
         for (var f = 0; f < VR_FIST_FINGERS.length; f++) {
-          var baseJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-metacarpal");
-          var tipJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-tip");
-          if (!baseJ || !tipJ) return null;
-          out[VR_FIST_FINGERS[f]] = baseJ.position.distanceTo(tipJ.position) / S;
+          var name = VR_FIST_FINGERS[f];
+          var kJ = vrHandJoint(en, name + "-phalanx-proximal");
+          var iJ = vrHandJoint(en, name + "-phalanx-intermediate");
+          var dJ = vrHandJoint(en, name + "-phalanx-distal");
+          var tJ = vrHandJoint(en, name + "-tip");
+          if (!kJ || !iJ || !dJ || !tJ) return null;
+          var arc = kJ.position.distanceTo(iJ.position) +
+                    iJ.position.distanceTo(dJ.position) +
+                    dJ.position.distanceTo(tJ.position);
+          if (!(arc > 0.005)) return null;
+          var ratio = kJ.position.distanceTo(tJ.position) / arc;
+          if (!isFinite(ratio)) return null;
+          ratios[name] = ratio;
         }
-        return out;
+        return { S: S, ratios: ratios,
+                 mean: (ratios["index-finger"] + ratios["middle-finger"] +
+                        ratios["ring-finger"] + ratios["pinky-finger"]) / 4 };
+      }
+      // the panel's read-only views of the same measure:
+      // the ratios alone (null exactly when the
+      // classifier would return null), and the whole
+      // measure for the S readout
+      function vrDbgRatios(en) {
+        var m = vrHandRatios(en);
+        return m ? m.ratios : null;
+      }
+      function vrDbgMeasure(en) {
+        return vrHandRatios(en);
       }
       var vrDbgV = new THREE.Vector3();
       // the nearest loose piece to the palm, with NO side
@@ -1341,8 +1396,8 @@
         g.textAlign = "left";
         g.textBaseline = "top";
         for (var i = 0; i < lines.length; i++) {
-          g.font = (i === 0 || i === 4 ? "700 " : "") + (i === 4 ? "40px " : "36px ") + "ui-monospace, Menlo, Consolas, monospace";
-          g.fillText(lines[i], 26, 20 + i * 54);
+          g.font = (i === 0 || i === 5 ? "700 " : "") + (i === 5 ? "40px " : "36px ") + "ui-monospace, Menlo, Consolas, monospace";
+          g.fillText(lines[i], 26, 16 + i * 50);
         }
         vrDbgPlate.tx.needsUpdate = true;
         vrDbgPlate.mesh.visible = true;
@@ -1403,8 +1458,8 @@
           if (alt && alt.tracked) active = alt;
         }
         D.activeSide = active ? active.handedness : null;
-        var lines = ["HAND DEBUG - hands21"];
-        var st = { fist: false, ratios: null, mean: null, joints: null, pinching: false, pinchAge: 0, blocked: false,
+        var lines = ["HAND DEBUG - hands22"];
+        var st = { fist: false, ratios: null, mean: null, joints: null, s: null, pinching: false, pinchAge: 0, blocked: false,
                    gate: false, ctrl: false, palm: false, near: null, held: false,
                    lastEvent: D.lastEvent };
         if (!active || !active.tracked) {
@@ -1419,19 +1474,22 @@
             lines.push("JOINTS " + st.joints + "/25");
           }
         } else {
-          var r = vrDbgRatios(active);
+          var dm = vrDbgMeasure(active);
+          var r = dm ? dm.ratios : null;
           var heldH = (typeof beltParts !== "undefined") ? vrHandFistHeld(active) : null;
           var near = active.palm.visible ? vrDbgPeek(active) : null;
           var age = active.pinchT0 ? Math.max(0, Math.round(now - active.pinchT0)) : 0;
           var mean = r ? (r["index-finger"] + r["middle-finger"] + r["ring-finger"] + r["pinky-finger"]) / 4 : null;
           st.fist = !!active.fist; st.ratios = r; st.mean = mean; st.pinching = !!active.pinching;
           st.joints = (typeof active.frameJointCount === "number") ? active.frameJointCount : 0;
+          st.s = dm ? dm.S : null;
           st.pinchAge = age; st.blocked = !!active.pinchGateBlock; st.gate = !!active.dbgGate;
           st.ctrl = vrControllerHeld(active.handedness); st.palm = !!active.palm.visible;
           st.near = near; st.held = !!heldH;
           lines.push("HAND " + active.handedness);
           lines.push("FIST " + (active.fist ? "TRUE" : "false") + "  (enter < 0.85, exit > 0.95)");
           lines.push("JOINTS " + ((typeof active.frameJointCount === "number") ? active.frameJointCount : 0) + "/25");
+          lines.push(dm ? "S " + dm.S.toFixed(3) + " m  (wrist -> mid knuckle)" : "S -");
           lines.push(mean !== null ? "MEAN " + mean.toFixed(2) : "MEAN -");
           lines.push(r ? " idx " + r["index-finger"].toFixed(2) + "  mid " + r["middle-finger"].toFixed(2) +
                          "  rng " + r["ring-finger"].toFixed(2) + "  pky " + r["pinky-finger"].toFixed(2)
@@ -1615,24 +1673,17 @@
       // consults this to cancel itself. Returns false when
       // the joints it needs are unavailable.
       // hands20: average-based like the classifier — the
-      // MEAN of middle+ring+pinky under 0.90 S (was: every
-      // one under 0.78 S, calibrated on the probe hand and
+      // MEAN of middle+ring+pinky under 0.90 (was: every
+      // one under 0.78, calibrated on the probe hand and
       // never reached by Rodrigo's real hand).
+      // hands22: the ratios are vrHandRatios' — knuckle-
+      // anchored and bone-arc normalised (see there for
+      // why the metacarpal-anchored measure nulled on
+      // the real hand).
       function vrHandClosingFist(en) {
-        var wristJ = vrHandJoint(en, "wrist");
-        var midJ = vrHandJoint(en, "middle-finger-metacarpal");
-        if (!wristJ || !midJ) return false;
-        var S = wristJ.position.distanceTo(midJ.position);
-        if (!(S > 0.04 && S < 0.16)) return false;
-        var names = ["middle-finger", "ring-finger", "pinky-finger"];
-        var sum = 0;
-        for (var f = 0; f < names.length; f++) {
-          var baseJ = vrHandJoint(en, names[f] + "-metacarpal");
-          var tipJ = vrHandJoint(en, names[f] + "-tip");
-          if (!baseJ || !tipJ) return false;
-          sum += baseJ.position.distanceTo(tipJ.position);
-        }
-        return sum / (names.length * S) < 0.90;
+        var m = vrHandRatios(en);
+        if (!m) return false;
+        return (m.ratios["middle-finger"] + m.ratios["ring-finger"] + m.ratios["pinky-finger"]) / 3 < 0.90;
       }
       // fist classifier (hands3): is this hand closed into a
       // fist? Read from the RAW joint poses: each fingertip's
@@ -1660,23 +1711,19 @@
       // vrHandJoint) — on the real Quest the old source,
       // three.js's cached en.space.joints, gave this
       // function nothing at all (see the note there).
+      // hands22: and the measure itself was re-anchored
+      // — it read the "metacarpal" joints as the
+      // knuckles this comment always meant, but on a
+      // real hand those joints sit at the wrist (see
+      // vrHandRatios); the ratios now come from there.
       // Returns null when the joints it needs are unavailable
       // (the caller then keeps the previous state).
       function vrHandFistState(en, wasFist) {
-        var wristJ = vrHandJoint(en, "wrist");
-        var midJ = vrHandJoint(en, "middle-finger-metacarpal");
-        if (!wristJ || !midJ) return null;
-        var S = wristJ.position.distanceTo(midJ.position);
-        if (!(S > 0.04 && S < 0.16)) return null;
-        var sum = 0;
-        for (var f = 0; f < VR_FIST_FINGERS.length; f++) {
-          var baseJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-metacarpal");
-          var tipJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-tip");
-          if (!baseJ || !tipJ) return null;
-          sum += baseJ.position.distanceTo(tipJ.position);
-        }
-        var mean = sum / (VR_FIST_FINGERS.length * S);
-        return wasFist ? mean <= 0.95 : mean < 0.85;
+        // hands22: the shared measure (vrHandRatios) —
+        // the MEAN rule below is hands20's, unchanged
+        var m = vrHandRatios(en);
+        if (!m) return null;
+        return wasFist ? m.mean <= 0.95 : m.mean < 0.85;
       }
       var vrGateV = new THREE.Vector3();
       var vrGateF = new THREE.Vector3();

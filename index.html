@@ -335,7 +335,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands23</p>
+        <p class="alt" id="buildTag">Version: hands24</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1458,9 +1458,9 @@
           if (alt && alt.tracked) active = alt;
         }
         D.activeSide = active ? active.handedness : null;
-        var lines = ["HAND DEBUG - hands23"];
+        var lines = ["HAND DEBUG - hands24"];
         var st = { fist: false, ratios: null, mean: null, joints: null, s: null, pinching: false, pinchAge: 0, blocked: false,
-                   gate: false, ctrl: false, palm: false, near: null, held: false,
+                   gate: false, ctrl: false, ctrlVeto: false, palm: false, near: null, held: false,
                    raw: null, grab: "", lastEvent: D.lastEvent };
         if (!active || !active.tracked) {
           lines.push("no hand tracked");
@@ -1485,6 +1485,12 @@
           st.s = dm ? dm.S : null;
           st.pinchAge = age; st.blocked = !!active.pinchGateBlock; st.gate = !!active.dbgGate;
           st.ctrl = vrControllerHeld(active.handedness); st.palm = !!active.palm.visible;
+          // hands24: the veto as vrHandGrabTick applies
+          // it — the controller's claim counts only
+          // while no hand source is live for this side
+          // (st.ctrl above stays the raw connection
+          // flag, for the CTRL info readout)
+          st.ctrlVeto = !!(st.ctrl && !active.handSourceLive);
           st.near = near; st.held = !!heldH;
           // hands23: the RAW classifier verdict, read
           // only on the same joints — beside the
@@ -1502,7 +1508,7 @@
           // then distance, then readiness.
           var grabTxt;
           if (heldH) grabTxt = "GRAB: HOLDING - open hand to let go";
-          else if (st.ctrl) grabTxt = "GRAB: blocked - controller connected";
+          else if (st.ctrlVeto) grabTxt = "GRAB: blocked - controller active, no hand source";
           else if (!st.gate) grabTxt = "GRAB: blocked - gate failed";
           else if (!st.palm) grabTxt = "GRAB: blocked - palm hidden";
           else if (!near) grabTxt = "GRAB: no loose piece near";
@@ -1616,6 +1622,15 @@
             // primary source (see vrHandJoint); the count
             // feeds the debug panel's JOINTS line
             frameJoints: null, frameJointCount: 0,
+            // hands24: did the last frame refresh find
+            // a live hand input source for this side in
+            // the session — the source the frame joints
+            // came from? Recorded per frame by
+            // vrHandRefreshFrameJoints; the controller
+            // veto in vrHandGrabTick keys on it (a
+            // controller merely CONNECTED no longer
+            // vetoes a tracked hand)
+            handSourceLive: false,
             // hands4: pinch-hold state — pinchT0 is when the
             // current tracked hold began (0 = not counting);
             // pinchFired latches once the jump has fired and
@@ -1882,6 +1897,9 @@
       function vrHandRefreshFrameJoints(en) {
         en.frameJoints = null;
         en.frameJointCount = 0;
+        // hands24: re-earned every frame below, at the
+        // one place the session's sources are read
+        en.handSourceLive = false;
         if (en.handedness !== "left" && en.handedness !== "right") return;
         var src = vrHandFrameSource();
         if (!src) return;
@@ -1890,6 +1908,9 @@
         for (var i = 0; i < sources.length; i++) {
           var isrc = sources[i];
           if (!isrc || isrc.handedness !== en.handedness || !isrc.hand) continue;
+          // hands24: hand tracking is delivering this
+          // side right now, from this very source
+          en.handSourceLive = true;
           var map = {}, count = 0;
           for (var j = 0; j < VR_HAND_JOINTS.length; j++) {
             var name = VR_HAND_JOINTS[j];
@@ -2101,9 +2122,25 @@
         // taking the part first left the squeeze holding
         // nothing (vrFindHeld is shared, and the trigger
         // cannot release a fist-held part)
-        if (vrControllerHeld(en.handedness)) {
+        // hands24: that premise — a CONNECTED controller is
+        // a HELD controller — is false on the Quest: the
+        // controllers stay paired while they sit beside
+        // the user, so on hands23 the veto blocked every
+        // fist grab in pure hand tracking (the panel's
+        // GRAB line said so verbatim). The veto now needs
+        // the genuine case: the controller connected AND
+        // NO live hand source for this side (handSourceLive
+        // is refreshed from the session every frame, at
+        // the same source the frame joints come from).
+        // With a hand source live the fist path proceeds
+        // whatever the controller's connection state; the
+        // veto below still fires at the real switch-over
+        // moment — the hand source disappears mid-hold
+        // while its controller is connected — releasing
+        // the part then, exactly as hands17 intended.
+        if (vrControllerHeld(en.handedness) && !en.handSourceLive) {
           if (vrHandFistHeld(en)) vrHandReleaseFist(en, now, "controller connected");
-          if (en.fist) vrDbgReject(en, now, "ctrl", "this side's controller is connected - the fist path stands down");
+          if (en.fist) vrDbgReject(en, now, "ctrl", "this side's controller is connected and no hand source is live for it - the fist path stands down");
           return false;
         }
         // the anchor rides the palm's world transform, so the

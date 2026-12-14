@@ -327,7 +327,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands27</p>
+        <p class="alt" id="buildTag">Version: hands28</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -940,6 +940,22 @@
            hand ends the turn; closing it again re-anchors, so
            there is never a jump. Either hand can turn; two
            fists held at once just add their pulls.
+         - FIST WORLD-PULL (hands28, Dec 14, 2026 — Rodrigo:
+           "punho fechado puxa o mundo"): the fist's wrist
+           TRANSLATION now drags the world on the floor
+           plane, with the controller world-drag's own math
+           and gain (DRAG_GAIN), while the fist holds no
+           piece and no piece is in grab reach — the piece
+           grab keeps priority, exactly as it did over the
+           turn. Because translation drives the drag, the
+           turn above moved to the hand's TWIST: the palm
+           heading's yaw turns the view at
+           VR_FIST_TWIST_GAIN. The drag is driven by the
+           fist classifier's state only — never by a hand
+           source's gamepad (its buttons[0] is the pinch) —
+           and it stands down while a controller world-drag
+           is active. Opening the hand ends both; closing
+           it again re-anchors, so there is never a jump.
          - There is NO pinch-drag: the first hands build fed the
            pinch into the world-drag and Rodrigo found it far too
            sensitive ("ele está muito sensível") and asked for
@@ -947,7 +963,10 @@
            never grab the world. The controllers' trigger drag
            is untouched, and vrWorldDragHold keeps its optional
            third parameter (the hand pass no longer calls it), so
-           the controller path is unchanged.
+           the controller path is unchanged. (hands28's fist
+           world-pull above is a drag driven by the fist
+           classifier, not the pinch — the pinch itself still
+           never drags.)
          A hand and a controller can be mixed (one of each). */
       var VR_HAND_JOINTS = [
         "wrist",
@@ -1492,7 +1511,7 @@
           else grabTxt = "GRAB: ready - close fist";
           st.grab = grabTxt;
           lines.push("HAND " + active.handedness);
-          lines.push("FIST " + (active.fist ? "TRUE" : "false") + "  (enter < 0.85, exit > 0.95)");
+          lines.push("FIST " + (active.fist ? "TRUE" : "false") + "  (enter < 0.55, exit > 0.65)");
           lines.push(rawFist === null ? "RAW - (no measure)" :
                      "RAW fist " + (rawFist ? "TRUE" : "false") + (mean !== null ? "  (mean " + mean.toFixed(2) + ")" : ""));
           lines.push("JOINTS " + ((typeof active.frameJointCount === "number") ? active.frameJointCount : 0) + "/25");
@@ -1608,6 +1627,10 @@
             // yanking the view)
             fist: false, fistAnchored: false,
             fistAnchor: new THREE.Vector3(),
+            // hands28: the fisted hand's palm heading (yaw)
+            // on the previous pulled frame — the twist
+            // turn's anchor; null while no pull is anchored
+            fistYawAnchor: null,
             // hands11: visibility-gate state — gateSig /
             // gateSame / gateSince feed the frozen-pose
             // detector in vrHandGateOk; pinchGateBlock is
@@ -1636,6 +1659,7 @@
               en.gateSame = 0;
               en.fist = false;
               en.fistAnchored = false;
+              en.fistYawAnchor = null;
             });
           })(entry);
           vrRealHands.push(entry);
@@ -1659,10 +1683,16 @@
       var vrHandQ2 = new THREE.Quaternion();
       var vrHandRight = new THREE.Vector3();
       var vrHandDelta = new THREE.Vector3();
-      // fist-pull turn gain (hands3): radians of view yaw per
-      // metre of sideways wrist pull while fisted. 2.0 rad/m —
-      // a comfortable ~35 cm pull turns the view ~40 degrees.
-      var VR_FIST_TURN_GAIN = 2.0;
+      // fist twist-turn gain (hands28): radians of view yaw
+      // per radian of the fisted hand's own twist (its palm
+      // heading around the vertical). 1.0 — the view turns
+      // with the hand, one to one. (Through hands27 the
+      // fist's sideways wrist pull turned the view at
+      // VR_FIST_TURN_GAIN 2.0 rad/m; hands28 gives the
+      // wrist's TRANSLATION to the world-pull below, so
+      // the turn moved to the twist — see the pull block
+      // in updateVRRealHands.)
+      var VR_FIST_TWIST_GAIN = 1.0;
       var VR_FIST_FINGERS = ["index-finger", "middle-finger", "ring-finger", "pinky-finger"];
       // closing-into-a-fist detector (hands18): a pinch is an
       // INDEX-ONLY curl — the thumb meets the index while the
@@ -1706,8 +1736,17 @@
       // may never beat 0.68. The guards still hold: a real
       // open hand sits ~1.0, a relaxed hand ~0.93, and a
       // pinch-only pose (index curled, the other three
-      // open) averages ~0.93+ — all above the 0.85 entry,
+      // open) averages ~0.93+ — all above the entry,
       // so none of them reads as a fist.
+      // hands28: the entry is 0.55 now (Rodrigo, Dec 14,
+      // 2026 — "vamos colocar punho fechado em 0.55"): on
+      // his hand the mean spans ~1.0 open down to only
+      // ~0.4 fully closed, so the old 0.85 entry fired far
+      // too early in the curl — a relaxed half-curl read
+      // as a fist. A fist now means a real full curl, and
+      // the exit keeps the same +0.10 hysteresis (0.65).
+      // (The old values were enter < 0.85, exit > 0.95 —
+      // not 0.8.)
       // hands21: the joints now come from the live XR
       // frame first (vrHandRefreshFrameJoints /
       // vrHandJoint) — on the real Quest the old source,
@@ -1725,7 +1764,7 @@
         // the MEAN rule below is hands20's, unchanged
         var m = vrHandRatios(en);
         if (!m) return null;
-        return wasFist ? m.mean <= 0.95 : m.mean < 0.85;
+        return wasFist ? m.mean <= 0.65 : m.mean < 0.55;
       }
       var vrGateV = new THREE.Vector3();
       var vrGateF = new THREE.Vector3();
@@ -2122,6 +2161,20 @@
           if (en.fist) vrDbgReject(en, now, "ctrl", "this side's controller is connected and no hand source is live for it - the fist path stands down");
           return false;
         }
+        // hands28: while this side's squeeze trigger is
+        // down, a controller is in this hand and being
+        // used — the squeeze owns the hand's grabs (the
+        // hands17 rule, keyed on the squeeze itself
+        // instead of mere connection, which hands24
+        // showed must not veto pure hand tracking).
+        // vrTriggerHold has already taken over any
+        // fist-held part earlier this frame; the fist
+        // path takes nothing new and releases nothing
+        // while the squeeze is down.
+        if (vrSqueezeDown[en.handedness]) {
+          if (en.fist) vrDbgReject(en, now, "sqz", "this side's squeeze trigger is held down - the controller owns this hand's grabs while it is down");
+          return false;
+        }
         // the anchor rides the palm's world transform, so the
         // stations' held-follow (which reads heldEntry.grip's
         // world pose) carries the piece with the hand.
@@ -2200,7 +2253,7 @@
                               (en.frameJoints && wrist && wrist.visible));
           if (trackedNow && en.frameJoints) en.space.visible = true;
           en.tracked = trackedNow;
-          if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.gateSig = null; en.gateSame = 0;
+          if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.fistYawAnchor = null; en.gateSig = null; en.gateSame = 0;
             // hands16: a hand that vanishes mid-hold lets its
             // piece go where it is (the stations' own release
             // paths settle it); guarded for the hand-module
@@ -2378,44 +2431,86 @@
             var fistHolding = (typeof beltParts !== "undefined") ? vrHandGrabTick(en, now) : false;
             // hands23: the fist is for grabbing first —
             // while a loose piece is within this hand's
-            // grab reach, a sideways pull is a reach for
-            // the piece, not a turn (Rodrigo's live
-            // hands22 test: closing the fist and moving
-            // toward a piece kept turning his view). The
-            // peek is the grab's own candidate set and
-            // palm distance, so "near" here is exactly
+            // grab reach, a pull is a reach for the piece,
+            // not a world move (Rodrigo's live hands22
+            // test: closing the fist and moving toward a
+            // piece kept turning his view). The peek is
+            // the grab's own candidate set and palm
+            // distance, so "near" here is exactly
             // "grabbable" there; with no piece near, and
-            // while nothing is held, the pull-turn below
-            // works exactly as before. (The anchor reset
-            // in the else keeps a suppressed pull from
-            // jumping the view when the piece leaves
-            // reach.)
+            // while nothing is held, the pull below works.
+            // (The anchor reset in the else keeps a
+            // suppressed pull from jumping the world or
+            // the view when the piece leaves reach.)
             var fistNearPiece = false;
             if (en.fist && !fistHolding && typeof beltParts !== "undefined") {
               var pkNear = vrDbgPeek(en);
               fistNearPiece = !!(pkNear && pkNear.d <= VR_HAND_GRAB_REACH);
             }
+            // hands28: the fist WORLD-PULL (Rodrigo, Dec
+            // 14, 2026 — "punho fechado puxa o mundo"):
+            // the wrist's translation drags the world on
+            // the floor plane with the controller
+            // world-drag's own math and gain — pull the
+            // hand toward you and the world comes with
+            // it. The wrist joints are read in the XR
+            // reference frame, not from a rig child, so
+            // the rig's own motion cannot feed back into
+            // the delta and no correction term is needed.
+            // The drag stands down while a controller
+            // world-drag is active (first input wins).
+            // The TURN the sideways pull used to drive
+            // moved to the hand's TWIST: the palm heading
+            // (wrist -> middle knuckles, floor-projected)
+            // turns the view — translation and rotation
+            // no longer share a signal.
             if (en.fist && wrist && !fistHolding && !fistNearPiece) {
+              // this frame's palm heading, when the two
+              // smoothed joints it needs exist — wrist ->
+              // middle KNUCKLE (the long baseline: joint
+              // noise swings the heading least there)
+              var fistHeading = null;
+              var smW = en.smooth["wrist"], smM = en.smooth["middle-finger-phalanx-proximal"];
+              if (smW && smM) {
+                var fhX = smM.x - smW.x, fhZ = smM.z - smW.z;
+                if (fhX * fhX + fhZ * fhZ > 1e-6) fistHeading = Math.atan2(fhX, fhZ);
+              }
               if (!en.fistAnchored) {
                 en.fistAnchor.copy(wrist.position);
                 en.fistAnchored = true;
+                en.fistYawAnchor = fistHeading;
               } else {
                 vrHandDelta.copy(wrist.position).sub(en.fistAnchor);
                 en.fistAnchor.copy(wrist.position);
                 // a one-frame leap over ~20 cm is a tracking
                 // snap, not a pull: the anchor above already
-                // absorbed it, so just don't turn for it
+                // absorbed it, so don't move for it
                 if (vrHandDelta.lengthSq() < 0.04) {
-                  vrHandRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
-                  vrHandRight.y = 0;
-                  if (vrHandRight.lengthSq() > 1e-6) {
-                    vrHandRight.normalize();
-                    var pull = vrHandDelta.x * vrHandRight.x + vrHandDelta.z * vrHandRight.z;
-                    if (pull) rig.rotation.y -= pull * VR_FIST_TURN_GAIN;
+                  if (!vrWorldDrag) {
+                    rig.position.x -= vrHandDelta.x * DRAG_GAIN;
+                    rig.position.z -= vrHandDelta.z * DRAG_GAIN;
+                  }
+                  if (fistHeading !== null && en.fistYawAnchor !== null) {
+                    var dYaw = fistHeading - en.fistYawAnchor;
+                    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+                    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+                    // a twist under the 0.02 rad deadband is
+                    // joint noise, not a turn: the anchor
+                    // STAYS, so a slow deliberate twist
+                    // still accumulates across frames until
+                    // it crosses, and jitter never
+                    // integrates into a phantom rotation. A
+                    // snap-sized twist inside one frame is
+                    // a tracking glitch: re-anchor, no turn.
+                    if (Math.abs(dYaw) >= 0.5) en.fistYawAnchor = fistHeading;
+                    else if (Math.abs(dYaw) >= 0.02) {
+                      rig.rotation.y += dYaw * VR_FIST_TWIST_GAIN;
+                      en.fistYawAnchor = fistHeading;
+                    }
                   }
                 }
               }
-            } else en.fistAnchored = false;
+            } else { en.fistAnchored = false; en.fistYawAnchor = null; }
           }
           var side = en.handedness;
           if (side !== "left" && side !== "right") { en.pinchT0 = 0; continue; }
@@ -3935,6 +4030,12 @@
       function updateVR(dt) {
         var session = renderer.xr.getSession();
         if (!session) return;
+        // hands28: the squeeze levels are re-earned from
+        // this frame's sources below; a side whose
+        // controller is gone reads "up" again, so the
+        // fist path is never gated by a stale level
+        vrSqueezeDown.left = false;
+        vrSqueezeDown.right = false;
         var moveX = 0, moveY = 0, turnX = 0;
         var leftActive = false, rightY = 0;
         var btnNext = false, btnPrev = false;
@@ -3977,7 +4078,11 @@
           // the usual release path, so the part drops where it is
           // or resumes its conveyor. The A/X press beside the
           // conveyor keeps working as a press-toggle second way.
-          if (!src.hand) vrTriggerHold(hand, vrTriggerDown(gp));
+          if (!src.hand) {
+            var sqDown = vrTriggerDown(gp);
+            if (hand === "left" || hand === "right") vrSqueezeDown[hand] = sqDown;
+            vrTriggerHold(hand, sqDown);
+          }
           // the INDEX (top) trigger of this same controller, read
           // separately: while it is held (and this hand is not
           // holding a conveyor part) it drags the world itself —
@@ -7452,9 +7557,13 @@
         if (pos.x >= -9.76 && pos.x <= -9.18 && pos.z >= 0.78 && pos.z <= 3.80) {
           p.afterFall = "belt";
           p.fallTargetY = BELT_TOP;
-        } else if (nearOv && nearOv.d <= 0.45 && ovalOnStraight(nearOv.s)) {
+        } else if (nearOv && nearOv.d <= 0.45) {
           // carried all the way to the oval conveyor: it rests on
-          // that belt (the oval's own parts circulate past it)
+          // that belt (the oval's own parts circulate past it).
+          // hands28: the rounded ends count too — since
+          // hands27 they are belt surface, so a drop over a
+          // cap rests on the belt instead of falling through
+          // to the floor (same fix as releaseOvalPart).
           p.afterFall = "floor";
           p.fallTargetY = OVAL_TOP;
         } else if (pos.x >= -8.90 && pos.x <= -8.42 && pos.z >= 2.79 && pos.z <= 3.11) {
@@ -7864,7 +7973,7 @@
         p.afterFall = null;
       }
       // a held oval part is let go: it falls straight down and
-      // lands back on a straight (resuming its circulation), on
+      // lands back on the loop (resuming its circulation), on
       // the main belt if it was carried all the way there, or on
       // the floor — wherever it happens to be
       function releaseOvalPart(p) {
@@ -7877,7 +7986,16 @@
         p.claimed = false;
         p.group.rotation.setFromQuaternion(p.group.quaternion);
         var near = ovalPath ? ovalNearestS(pos.x, pos.z) : null;
-        if (near && near.d <= 0.45 && ovalOnStraight(near.s)) {
+        // hands28: the rejoin no longer asks for a straight.
+        // The belt surface runs the whole loop — the rounded
+        // ends included since hands27's cap ribbons — so a
+        // part let go over ANY stretch of the belt within
+        // reach of the centreline lands back on it and
+        // keeps riding; the straight-only rule dropped cap
+        // drops through to the floor (Rodrigo, Dec 14, 2026:
+        // a piece released over the belt used to land on it
+        // and keep riding — "agora ela cai no chão").
+        if (near && near.d <= 0.45) {
           p.afterFall = "loop";
           p.landS = near.s;
           p.fallTargetY = p.restY;
@@ -7983,11 +8101,45 @@
       // let go over one. A part taken with the A/X press-toggle
       // (heldVia "button") is NOT dropped by the trigger coming
       // up: that hold is the A button's to end, on its next press.
+      // hands28: each side's squeeze-trigger level as last
+      // read by updateVR's gamepad pass (which runs before
+      // the hand pass every frame). vrHandGrabTick keys
+      // its controller-priority stand-down on it. Only
+      // controller sources write it — a hand source's
+      // gamepad is never read (its buttons[0] is the pinch).
+      var vrSqueezeDown = { left: false, right: false };
       function vrTriggerHold(hand, down) {
         // while this hand is world-dragging (index trigger held),
         // the squeeze does not also pick up a part mid-drag
         if (vrWorldDrag && vrWorldDrag.hand === hand) return;
         if (down) {
+          // hands28: controller priority. The tracked fist
+          // can silently hold this hand's part (a hand
+          // wrapped around a controller reads as a fist to
+          // the classifier, and since hands24 the fist
+          // path proceeds whenever a hand source is live —
+          // so with mixed input the fist took the part
+          // first and the squeeze could neither take it
+          // nor release it: vrFindHeld is shared, and the
+          // release below only drops "trigger" holds.
+          // Rodrigo, Dec 14, 2026: "o controle parou de
+          // pegar a peça".) While the squeeze is down it
+          // OWNS the hold: a fist-held part is handed
+          // over — heldEntry re-points at the controller
+          // entry, heldVia becomes "trigger" — so it
+          // follows the grip like any controller grab and
+          // this trigger's release drops it. In pure hand
+          // tracking no squeeze is ever down, so the fist
+          // is untouched there.
+          var heldNow = vrFindHeld(hand);
+          if (heldNow && heldNow.p.heldVia === "fist") {
+            var ctrlEntry = null;
+            for (var ci2 = 0; ci2 < vrHands.length; ci2++) {
+              if (vrHands[ci2].handedness === hand && vrHands[ci2].grip) ctrlEntry = vrHands[ci2];
+            }
+            if (ctrlEntry) heldNow.p.heldEntry = ctrlEntry;
+            heldNow.p.heldVia = "trigger";
+          }
           if (!vrFindHeld(hand)) vrTryGrab(hand, "trigger");
         } else {
           var h = vrFindHeld(hand);

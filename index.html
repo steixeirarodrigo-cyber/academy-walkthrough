@@ -191,6 +191,16 @@
         font-size: 15px; line-height: 1.5; text-align: center; display: none;
       }
       #vpDest.show { display: block; }
+      /* hands19: the hand-debug mirror in the 2D menu */
+      #handDebug {
+        position: fixed; left: 12px; bottom: 76px; z-index: 30;
+        max-width: min(460px, calc(100vw - 24px)); padding: 8px 10px; display: none;
+      }
+      #handDebug.show { display: block; }
+      #handDebug pre {
+        margin: 0; font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace;
+        white-space: pre-wrap; color: #eaf2f8;
+      }
       #startCard .alt { margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: #93a9bb; text-align: center; }
       #startCard .alt button {
         appearance: none; background: none; border: 0; cursor: pointer; font: inherit;
@@ -325,7 +335,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: hands18</p>
+        <p class="alt" id="buildTag">Version: hands19</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -362,6 +372,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
         Enter VR
       </button>
+      <button id="handDbgBtn" type="button" aria-pressed="true">Hand debug</button>
     </nav>
 
     <button id="menuToggle" class="plate" type="button" aria-pressed="false" aria-label="Hide menu">
@@ -372,6 +383,7 @@
 
     <div id="vrMsg" class="plate" role="status"></div>
     <div id="vpDest" class="plate" role="status"></div>
+    <div id="handDebug" class="plate" role="status"><pre id="handDebugPre">Hand debug: no hand data yet.</pre></div>
 
     <div id="stick" aria-hidden="true"><div id="stickKnob"></div></div>
     <div id="lookPad" aria-hidden="true"></div>
@@ -1220,6 +1232,232 @@
       }
       var vrDestPlate = vrMakeTextPlate(0.52, 0.13, 1024, 256);
       vrDestPlate.mesh.position.set(0, 0.315, -1.2);
+      // hands19: HAND DEBUG — a live diagnostics readout
+      // for the real-hand input path (see build_hands19.py
+      // for the full brief). Observation only: nothing in
+      // this block, and none of the vrDbgLog call sites the
+      // build adds, writes hand state — the dbg* fields are
+      // the sampler's own bookkeeping.
+      window.__handDebugLog = [];
+      window.__handDebug = { on: true, lastEvent: "-", activeSide: null, state: null, plate: null };
+      function vrDbgLog(now, ev, hand, msg) {
+        var L = window.__handDebugLog || (window.__handDebugLog = []);
+        L.push({ t: Math.round(now), ev: ev, hand: hand || null, msg: msg || "" });
+        while (L.length > 20) L.shift();
+        if (window.__handDebug) {
+          window.__handDebug.lastEvent = ev + (hand ? " (" + hand + ")" : "") + (msg ? ": " + msg : "");
+        }
+      }
+      // the fist classifier's own measure, read-only: each
+      // fingertip's distance to its own knuckle, normalised
+      // by S (wrist -> middle knuckle). Null exactly when
+      // vrHandFistState would return null (joints missing
+      // or S implausible) and the caller keeps the previous
+      // state.
+      function vrDbgRatios(en) {
+        var wristJ = vrHandJoint(en, "wrist");
+        var midJ = vrHandJoint(en, "middle-finger-metacarpal");
+        if (!wristJ || !midJ) return null;
+        var S = wristJ.position.distanceTo(midJ.position);
+        if (!(S > 0.04 && S < 0.16)) return null;
+        var out = {};
+        for (var f = 0; f < VR_FIST_FINGERS.length; f++) {
+          var baseJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-metacarpal");
+          var tipJ = vrHandJoint(en, VR_FIST_FINGERS[f] + "-tip");
+          if (!baseJ || !tipJ) return null;
+          out[VR_FIST_FINGERS[f]] = baseJ.position.distanceTo(tipJ.position) / S;
+        }
+        return out;
+      }
+      var vrDbgV = new THREE.Vector3();
+      // the nearest loose piece to the palm, with NO side
+      // effects — vrHandTryGrab's exact eligibility (belt
+      // parts riding the belt or on the floor, oval parts
+      // on the loop or the floor, tote props except the one
+      // the loader is reaching for) but without the reach
+      // cap, so the panel can say "nearest belt piece
+      // 1.34 m" instead of just "none". Null when no loose
+      // piece exists at all (or the stations are absent,
+      // as in the hand-module mock).
+      function vrDbgPeek(en) {
+        if (typeof beltParts === "undefined") return null;
+        en.palm.getWorldPosition(vrDbgV);
+        var best = null, bestD = Infinity, i, p, c, dx, dy, dz, d;
+        for (i = 0; i < beltParts.length; i++) {
+          p = beltParts[i];
+          if (p.state !== "belt" && p.state !== "floor") continue;
+          c = p.group.position;
+          dx = c.x - vrDbgV.x; dy = (c.y + p.h / 2) - vrDbgV.y; dz = c.z - vrDbgV.z;
+          d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (d < bestD) { bestD = d; best = "belt"; }
+        }
+        for (i = 0; i < ovalParts.length; i++) {
+          p = ovalParts[i];
+          if (p.state !== "loop" && p.state !== "floor") continue;
+          c = p.group.position;
+          dx = c.x - vrDbgV.x; dy = (c.y + p.h / 2) - vrDbgV.y; dz = c.z - vrDbgV.z;
+          d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (d < bestD) { bestD = d; best = "oval"; }
+        }
+        for (i = 0; i < srcProps.length; i++) {
+          p = srcProps[i];
+          if (loaderAnim.prop === p) continue;
+          c = p.group.position;
+          dx = c.x - vrDbgV.x; dy = (c.y + p.h / 2) - vrDbgV.y; dz = c.z - vrDbgV.z;
+          d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (d < bestD) { bestD = d; best = "tote"; }
+        }
+        return best ? { d: bestD, kind: best } : null;
+      }
+      // grab rejection reasons, logged once per change
+      // while a fist is held with empty hands — a fist that
+      // takes nothing frame after frame would otherwise
+      // flood the log and push the interesting events out
+      function vrDbgReject(en, now, key, msg) {
+        if (en.dbgRejKey === key) return;
+        en.dbgRejKey = key;
+        vrDbgLog(now, "grab rejected", en.handedness, msg);
+      }
+      var vrDbgPlate = vrMakeTextPlate(0.42, 0.315, 768, 576);
+      vrDbgPlate.mesh.position.set(-0.44, -0.33, -1.1);
+      window.__handDebug.plate = vrDbgPlate;
+      function vrDbgDraw(lines) {
+        var key = lines.join("\n");
+        if (vrDbgPlate.key === key) { vrDbgPlate.mesh.visible = true; return; }
+        vrDbgPlate.key = key;
+        var g = vrDbgPlate.ctx, W = vrDbgPlate.cv.width, H = vrDbgPlate.cv.height;
+        g.clearRect(0, 0, W, H);
+        g.beginPath();
+        if (g.roundRect) g.roundRect(3, 3, W - 6, H - 6, 28);
+        else g.rect(3, 3, W - 6, H - 6);
+        g.fillStyle = "rgba(13, 27, 38, 0.88)";
+        g.fill();
+        g.lineWidth = 3;
+        g.strokeStyle = "rgba(255, 255, 255, 0.28)";
+        g.stroke();
+        g.fillStyle = "#eaf2f8";
+        g.textAlign = "left";
+        g.textBaseline = "top";
+        for (var i = 0; i < lines.length; i++) {
+          g.font = (i === 0 ? "700 " : "") + "27px ui-monospace, Menlo, Consolas, monospace";
+          g.fillText(lines[i], 22, 16 + i * 40);
+        }
+        vrDbgPlate.tx.needsUpdate = true;
+        vrDbgPlate.mesh.visible = true;
+      }
+      var vrDbgPrevDest = null;
+      // the per-frame diagnostics sampler, called at the
+      // end of updateVRRealHands with that pass's clock and
+      // the destination text the pass settled on. It reads
+      // hand state and keeps its own edge bookkeeping; it
+      // never writes the state it reads.
+      function vrHandDebugTick(now, destTxt) {
+        var D = window.__handDebug;
+        if (!D) return;
+        var i, en;
+        // destination plate edges (the plate he SEES when
+        // a pinch starts counting down)
+        if (destTxt && !vrDbgPrevDest) {
+          var ph = null;
+          for (i = 0; i < vrRealHands.length; i++) {
+            if (vrRealHands[i].pinchT0) { ph = vrRealHands[i].handedness; break; }
+          }
+          vrDbgLog(now, "plate shown", ph, "destination: " + destTxt);
+        }
+        vrDbgPrevDest = destTxt;
+        // per-hand edges, and the active hand: the one
+        // that most recently changed state (the right
+        // hand by default)
+        var active = null, activeAt = -1;
+        for (i = 0; i < vrRealHands.length; i++) {
+          en = vrRealHands[i];
+          if (en.handedness !== "left" && en.handedness !== "right") continue;
+          if (en.dbgFistPrev === undefined) {
+            en.dbgFistPrev = en.fist; en.dbgPinchPrev = en.pinching; en.dbgChangedAt = 0;
+          }
+          if (!!en.fist !== !!en.dbgFistPrev) {
+            en.dbgFistPrev = en.fist;
+            en.dbgChangedAt = now;
+            if (!en.fist) en.dbgRejKey = "";
+            vrDbgLog(now, en.fist ? "fist on" : "fist off", en.handedness,
+              en.fist ? "the classifier reads a fist" : "the classifier released the fist");
+          }
+          if (!!en.pinching !== !!en.dbgPinchPrev) {
+            en.dbgPinchPrev = en.pinching;
+            en.dbgChangedAt = now;
+            if (!en.pinching && !en.pinchFired) {
+              vrDbgLog(now, "pinch released", en.handedness, "press over — the countdown re-arms");
+            }
+            if (en.pinching && !en.pinchT0 && !en.pinchFired) {
+              vrDbgLog(now, "pinch seen, no countdown", en.handedness,
+                "gate " + (en.dbgGate ? "ok" : "FAILED") + ", latched-blocked " + (en.pinchGateBlock ? "YES" : "no"));
+            }
+          }
+          if (en.tracked && en.dbgChangedAt >= activeAt) { active = en; activeAt = en.dbgChangedAt; }
+        }
+        if (!active) active = vrRealHandsBySide.right || vrRealHandsBySide.left || null;
+        if (active && !active.tracked) {
+          var alt = vrRealHandsBySide[active.handedness === "right" ? "left" : "right"];
+          if (alt && alt.tracked) active = alt;
+        }
+        D.activeSide = active ? active.handedness : null;
+        var lines = ["HAND DEBUG - hands19"];
+        var st = { fist: false, ratios: null, pinching: false, pinchAge: 0, blocked: false,
+                   gate: false, ctrl: false, palm: false, near: null, held: false,
+                   lastEvent: D.lastEvent };
+        if (!active || !active.tracked) {
+          lines.push("no hand tracked");
+          lines.push("(this panel reads the");
+          lines.push("hand-tracking path only)");
+        } else {
+          var r = vrDbgRatios(active);
+          var heldH = (typeof beltParts !== "undefined") ? vrHandFistHeld(active) : null;
+          var near = active.palm.visible ? vrDbgPeek(active) : null;
+          var age = active.pinchT0 ? Math.max(0, Math.round(now - active.pinchT0)) : 0;
+          st.fist = !!active.fist; st.ratios = r; st.pinching = !!active.pinching;
+          st.pinchAge = age; st.blocked = !!active.pinchGateBlock; st.gate = !!active.dbgGate;
+          st.ctrl = vrControllerHeld(active.handedness); st.palm = !!active.palm.visible;
+          st.near = near; st.held = !!heldH;
+          lines.push("HAND " + active.handedness);
+          lines.push("FIST " + (active.fist ? "TRUE" : "false") + "  (enter < 0.68, exit > 0.80)");
+          lines.push(r ? " idx " + r["index-finger"].toFixed(2) + "  mid " + r["middle-finger"].toFixed(2) +
+                         "  rng " + r["ring-finger"].toFixed(2) + "  pky " + r["pinky-finger"].toFixed(2)
+                       : " ratios unavailable (joints / S)");
+          lines.push("PINCH " + (active.pinching ? "TRUE" : "false") + "  age " + age + " ms  blocked " + (active.pinchGateBlock ? "YES" : "no"));
+          lines.push("GATE " + (active.dbgGate ? "ok" : "FAILED") + "  CTRL " + (st.ctrl ? "CONNECTED" : "off") + "  PALM " + (active.palm.visible ? "ok" : "hidden"));
+          lines.push("NEAR " + (near ? near.kind + " " + near.d.toFixed(2) + " m" +
+                         (near.d <= VR_HAND_GRAB_REACH ? " (in reach)" : " (reach is " + VR_HAND_GRAB_REACH.toFixed(2) + " m)")
+                       : "none loose"));
+          lines.push("HELD " + (heldH ? (heldH.loop ? "oval part" : "belt part") +
+                         (active.dbgHoldSince ? " - " + Math.max(0, Math.round(now - active.dbgHoldSince)) + " ms" : "") : "-"));
+        }
+        lines.push("LAST " + D.lastEvent);
+        st.lines = lines;
+        D.state = st;
+        if (D.on) vrDbgDraw(lines); else vrDbgPlate.mesh.visible = false;
+        var pre = document.getElementById("handDebugPre");
+        if (pre) {
+          var txt = lines.join("\n");
+          if (pre.textContent !== txt) pre.textContent = txt;
+        }
+      }
+      // the "Hand debug" toggle in the bottom bar: flips
+      // both panels (the in-headset plate and the 2D
+      // mirror); the event log keeps recording either way
+      var vrDbgBtn = document.getElementById("handDbgBtn");
+      var vrDbgEl = document.getElementById("handDebug");
+      function vrDbgApply() {
+        var on = window.__handDebug.on;
+        if (vrDbgBtn) vrDbgBtn.setAttribute("aria-pressed", on ? "true" : "false");
+        if (vrDbgEl) vrDbgEl.classList.toggle("show", on);
+        if (!on) vrDbgPlate.mesh.visible = false;
+      }
+      if (vrDbgBtn) vrDbgBtn.addEventListener("click", function () {
+        window.__handDebug.on = !window.__handDebug.on;
+        vrDbgApply();
+      });
+      vrDbgApply();
+
       // hands4: finger plumpness — the WebXR joint radii read
       // thin on the Quest ("os dedinhos estão muito fininhos"),
       // so every capsule radius is scaled by this (the
@@ -1584,9 +1822,14 @@
         var h = vrFindHeld(en.handedness);
         return (h && h.p.heldVia === "fist") ? h : null;
       }
-      function vrHandReleaseFist(en) {
+      function vrHandReleaseFist(en, now, reason) {
         var held = vrHandFistHeld(en);
         if (!held) return;
+        var heldMs = en.dbgHoldSince ? Math.max(0, Math.round(now - en.dbgHoldSince)) : -1;
+        vrDbgLog(now, "release", en.handedness,
+          (held.loop ? "oval part" : "belt part") + " let go - reason: " + reason +
+          (heldMs >= 0 ? ", held " + heldMs + " ms" : ""));
+        en.dbgHoldSince = 0;
         if (held.loop) releaseOvalPart(held.p); else releasePart(held.p);
       }
       // take the nearest loose piece within reach of the palm —
@@ -1643,6 +1886,11 @@
         en.grabGlideFromP.copy(best.group.position);
         en.grabGlideFromQ.copy(best.group.quaternion);
         en.grabGlideT0 = now;
+        en.dbgHoldSince = now;
+        en.dbgRejKey = "";
+        vrDbgLog(now, "grab fired", en.handedness,
+          (bestProp ? "tote prop" : (ovalParts.indexOf(best) >= 0 ? "oval part" : "belt part")) +
+          " taken at " + bestD.toFixed(2) + " m");
         best.claimed = false;
         best.staged = false;
         return true;
@@ -1662,7 +1910,8 @@
         // nothing (vrFindHeld is shared, and the trigger
         // cannot release a fist-held part)
         if (vrControllerHeld(en.handedness)) {
-          if (vrHandFistHeld(en)) vrHandReleaseFist(en);
+          if (vrHandFistHeld(en)) vrHandReleaseFist(en, now, "controller connected");
+          if (en.fist) vrDbgReject(en, now, "ctrl", "this side's controller is connected - the fist path stands down");
           return false;
         }
         // the anchor rides the palm's world transform, so the
@@ -1690,8 +1939,23 @@
         if (en.fist) {
           if (!held && en.palm.visible && vrHandTryGrab(en, now)) held = vrHandFistHeld(en);
         } else if (held) {
-          vrHandReleaseFist(en);
+          vrHandReleaseFist(en, now, "fist opened");
           held = null;
+        }
+        // hands19: while a fist is held with empty hands,
+        // name the reason nothing was taken (once per
+        // change — see vrDbgReject)
+        if (en.fist && !held) {
+          if (!en.palm.visible) {
+            vrDbgReject(en, now, "palm", "the palm mesh is not visible - the grab is not attempted");
+          } else {
+            var pk = vrDbgPeek(en);
+            if (!pk) vrDbgReject(en, now, "none", "no loose piece exists (every piece is held, staged or in flight)");
+            else if (pk.d > VR_HAND_GRAB_REACH) vrDbgReject(en, now, "far:" + pk.kind,
+              "nearest " + pk.kind + " piece too far: " + pk.d.toFixed(2) + " m (reach " + VR_HAND_GRAB_REACH.toFixed(2) + " m)");
+            else vrDbgReject(en, now, "race",
+              "a " + pk.kind + " piece IS in reach (" + pk.d.toFixed(2) + " m) yet the take did not land");
+          }
         }
         return !!held;
       }
@@ -1724,7 +1988,7 @@
             // piece go where it is (the stations' own release
             // paths settle it); guarded for the hand-module
             // mock, which has no stations
-            if (typeof beltParts !== "undefined") vrHandReleaseFist(en);
+            if (typeof beltParts !== "undefined") vrHandReleaseFist(en, now, "hand tracking lost");
           }
           if (trackedNow) {
             // smoothed joint positions (visual only): a short
@@ -1822,7 +2086,8 @@
           // the hand through the cone edge / frozen first,
           // which is what latches the block.
           var gateOk = trackedNow ? vrHandGateOk(en, now) : false;
-          if (en.pinching && !en.pinchFired && !gateOk) { en.pinchGateBlock = true; en.pinchT0 = 0; }
+          en.dbgGate = gateOk;
+          if (en.pinching && !en.pinchFired && !gateOk) { if (en.pinchT0) vrDbgLog(now, "pinch cancelled", en.handedness, "the visibility gate failed mid-press"); en.pinchGateBlock = true; en.pinchT0 = 0; }
           // fist-pull turn (hands3): while this hand is fisted,
           // its wrist's sideways motion turns the view. The
           // measurement lives entirely in the raw joint frame —
@@ -1884,7 +2149,7 @@
             // The fist takes precedence: the teleport now
             // needs a fresh pinch, begun from an open hand,
             // after this press is over.
-            if (en.fist && en.pinching && !en.pinchFired) { en.pinchT0 = 0; en.pinchGateBlock = true; }
+            if (en.fist && en.pinching && !en.pinchFired) { if (en.pinchT0 || !en.pinchGateBlock) vrDbgLog(now, "pinch cancelled", en.handedness, "the fist formed - the fist takes precedence"); en.pinchT0 = 0; en.pinchGateBlock = true; }
             // hands16: the fist grab runs on the same fist the
             // turn reads — a closed hand first takes any loose
             // piece within reach of the palm, and while it holds
@@ -1946,10 +2211,10 @@
           // countdown is cancelled and the press latched
           // blocked before it can ride the pinch clock into
           // a teleport on its way to a fist.
-          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && vrHandClosingFist(en)) { en.pinchT0 = 0; en.pinchGateBlock = true; }
+          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && vrHandClosingFist(en)) { vrDbgLog(now, en.pinchT0 ? "pinch cancelled" : "pinch blocked", side, "middle, ring and pinky all curled - closing into a fist, not a pinch"); en.pinchT0 = 0; en.pinchGateBlock = true; }
           var holdP = 0;
           if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && !en.fist) {
-            if (!en.pinchT0) en.pinchT0 = now;
+            if (!en.pinchT0) { en.pinchT0 = now; vrDbgLog(now, "pinch start", side, "the destination plate starts counting down"); }
             holdP = (now - en.pinchT0) / VR_PINCH_HOLD_MS;
             // the viewpoint this hold jumps to (right pinch =
             // next, left pinch = previous), named on the
@@ -1960,6 +2225,7 @@
             if (holdP >= 1) {
               en.pinchFired = true;
               en.pinchT0 = 0;
+              vrDbgLog(now, "teleport fired", side, "pinch held the full second -> " + VIEWPOINTS[destIdx].name);
               // hands14: the plate shows the destination's
               // name with the clock COMPLETE (progress 1) on
               // the very frame the jump fires — the hands13
@@ -2006,6 +2272,9 @@
         vrPlateDraw(vrDestPlate,
           renderer.xr.isPresenting ? destTxt : null,
           renderer.xr.isPresenting ? destProg : null);
+        // hands19: the diagnostics sampler (observation
+        // only) reads this pass's settled state
+        vrHandDebugTick(now, destTxt);
       }
 
 

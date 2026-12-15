@@ -9165,7 +9165,33 @@
                 // the forklift lane (FORK_HOME z -6.39). (v66
                 // had it straddling the line and the line
                 // rendered across the text; Rodrigo redrew it
-                // flush on the room side.)
+                // flush on the room side.) Rodrigo then asked
+                // for this one decal ROTATED 90 degrees - the
+                // exception to the shared yaw: yaw pi/2, the
+                // texture top pointing WEST (-X), so the text
+                // faces whoever is entering the storage,
+                // crossing the line heading west. The footprint
+                // swaps axes (0.8 m along x, 1.2 m along z);
+                // still flush against the line's east edge,
+                // so the centre moves to x -55.55 (z -5.82
+                // unchanged).
+                // "Karakuri / Load & Unload" (two lines) - the
+                // karakuri gravity rack at the WEST end of the
+                // modular line, outside the fence (measured off
+                // the scene): white frame x -41.91..-40.51,
+                // dark base x -42.02..-40.55, z 1.05..2.26,
+                // front (south) face z 1.05; brown boxes ride
+                // the slope and the modular conveyor, exiting
+                // the fence, meets the rack's low (east) end.
+                // The green floor line (strip x -41.63..-41.47)
+                // runs south from under the rack. Per Rodrigo's
+                // annotated screenshot the decal sits in front
+                // of the rack, 0.30 m south of its front face,
+                // BESIDE the line, never over it: a centred
+                // placement (station centre x -41.28) would put
+                // the line across the text, so the decal shifts
+                // east until its west edge is flush with the
+                // line's east edge (x -41.47, centre -40.87).
                 function buildShowroomPlates() {
                   var DEFS = [
                     { text: "Pick & Pack", x: 6.03, z: -0.12 },
@@ -9175,7 +9201,8 @@
                     { text: "General Learning Benchs", x: -17.40, z: 0.95 },
                     { text: "Modular Cells", x: -34.47, z: 0.14 },
                     { text: "Pilot Project Example", x: -32.80, z: -9.85 },
-                    { text: "AGV Enabled Storage", x: -55.35, z: -5.82 }
+                    { text: "AGV Enabled Storage", x: -55.55, z: -5.82, yaw: Math.PI / 2 },
+                    { text: "Karakuri Load & Unload", x: -40.87, z: 0.35, lines: ["Karakuri", "Load & Unload"] }
                   ];
                   window.__showroomPlates = [];
                   DEFS.forEach(function (def) {
@@ -9195,6 +9222,7 @@
                     var words = def.text.split(" ");
                     function draw(fs) {
                       g.font = "700 " + fs + "px system-ui, 'Segoe UI', Roboto, sans-serif";
+                      if (def.lines) return def.lines.slice();
                       var lines = [], cur = "";
                       for (var wi = 0; wi < words.length; wi++) {
                         var trial = cur ? cur + " " + words[wi] : words[wi];
@@ -9221,12 +9249,15 @@
                     // the plane lying flat, yaw pi points the
                     // texture top toward +Z (the station), so
                     // the text reads upright for a visitor on
-                    // the walkway facing the station.
+                    // the walkway facing the station. (One
+                    // exception: a def may carry its own yaw -
+                    // the AGV decal uses pi/2, texture top
+                    // toward -X.)
                     var decal = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.8), faceMat);
                     decal.rotation.x = -Math.PI / 2;
                     decal.position.set(0, 0.012, 0);
                     grp.add(decal);
-                    var yaw = Math.PI;
+                    var yaw = def.yaw !== undefined ? def.yaw : Math.PI;
                     grp.position.set(def.x, 0, def.z);
                     grp.rotation.y = yaw;
                     grp.userData.plateText = def.text;

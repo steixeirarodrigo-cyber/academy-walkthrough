@@ -9115,17 +9115,22 @@
                 // bins), Surface Defect Detection (Capstone 3, the
                 // cobot cell), Humanoid Material Handling (Phase
                 // 2, the humanoid cell). Each plate is a flat
-                // floor decal - like a floor painting - centred
-                // in front of its set, its text reading upright
-                // for a visitor standing at the Showroom viewpoint
-                // (5.29, -2.01). White face, dark blue text -
-                // Rodrigo's white-and-blue rule.
+                // floor decal - like a floor painting - on the
+                // gray walkway OUTSIDE its cell's floor pad,
+                // centred on the pad, 0.30 m in front of the
+                // pad's front edge (the pads span z 0.58..4.98;
+                // their centres are x 6.03, 1.53 and -2.97).
+                // All three share one room-aligned yaw (pi):
+                // the text reads upright for a visitor on the
+                // walkway facing the station, the top of the
+                // letters pointing toward the station (+Z).
+                // White face, dark blue text - Rodrigo's
+                // white-and-blue rule.
                 function buildShowroomPlates() {
-                  var VP = { x: 5.29, z: -2.01 };
                   var DEFS = [
-                    { text: "Pick & Pack", x: 6.15, z: 0.80 },
-                    { text: "Surface Defect Detection", x: 0.30, z: 0.75 },
-                    { text: "Humanoid Material Handling", x: -3.80, z: 1.05 }
+                    { text: "Pick & Pack", x: 6.03, z: -0.12 },
+                    { text: "Surface Defect Detection", x: 1.53, z: -0.12 },
+                    { text: "Humanoid Material Handling", x: -2.97, z: -0.12 }
                   ];
                   window.__showroomPlates = [];
                   DEFS.forEach(function (def) {
@@ -9166,18 +9171,17 @@
                     var faceMat = new THREE.MeshStandardMaterial({ map: tx, roughness: 0.65, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
                     var grp = new THREE.Group();
                     // flat floor decal, face up, a hair above the
-                    // floor so it never z-fights. The plane's
-                    // texture top points along the group's -Z;
-                    // with the same yaw the standing sign used
-                    // (group facing the viewpoint), that top
-                    // points AWAY from the viewpoint, so the text
-                    // reads upright looking down at the floor
-                    // from the Showroom viewpoint.
+                    // floor so it never z-fights. One shared
+                    // room-aligned yaw for all three (pi): with
+                    // the plane lying flat, yaw pi points the
+                    // texture top toward +Z (the station), so
+                    // the text reads upright for a visitor on
+                    // the walkway facing the station.
                     var decal = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.8), faceMat);
                     decal.rotation.x = -Math.PI / 2;
                     decal.position.set(0, 0.012, 0);
                     grp.add(decal);
-                    var yaw = Math.atan2(VP.x - def.x, VP.z - def.z);
+                    var yaw = Math.PI;
                     grp.position.set(def.x, 0, def.z);
                     grp.rotation.y = yaw;
                     grp.userData.plateText = def.text;

@@ -9114,10 +9114,12 @@
                 // (Capstone 2, the FANUC cell with its pack/reject
                 // bins), Surface Defect Detection (Capstone 3, the
                 // cobot cell), Humanoid Material Handling (Phase
-                // 2, the humanoid cell). Each plate stands in
-                // front of its set, facing the Showroom viewpoint
-                // (5.29, -2.01). White face, dark blue text and
-                // stand - Rodrigo's white-and-blue rule.
+                // 2, the humanoid cell). Each plate is a flat
+                // floor decal - like a floor painting - centred
+                // in front of its set, its text reading upright
+                // for a visitor standing at the Showroom viewpoint
+                // (5.29, -2.01). White face, dark blue text -
+                // Rodrigo's white-and-blue rule.
                 function buildShowroomPlates() {
                   var VP = { x: 5.29, z: -2.01 };
                   var DEFS = [
@@ -9125,8 +9127,6 @@
                     { text: "Surface Defect Detection", x: 0.30, z: 0.75 },
                     { text: "Humanoid Material Handling", x: -3.80, z: 1.05 }
                   ];
-                  var standMat = new THREE.MeshStandardMaterial({ color: 0x14467c, roughness: 0.45, metalness: 0.35 });
-                  var edgeMat = new THREE.MeshStandardMaterial({ color: 0x14467c, roughness: 0.5, metalness: 0.2 });
                   window.__showroomPlates = [];
                   DEFS.forEach(function (def) {
                     // crisp canvas face: white, navy border, navy
@@ -9163,30 +9163,25 @@
                     var tx = new THREE.CanvasTexture(cv);
                     if (THREE.SRGBColorSpace) tx.colorSpace = THREE.SRGBColorSpace;
                     tx.anisotropy = 8;
-                    var faceMat = new THREE.MeshStandardMaterial({ map: tx, roughness: 0.55, metalness: 0.0 });
+                    var faceMat = new THREE.MeshStandardMaterial({ map: tx, roughness: 0.65, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
                     var grp = new THREE.Group();
-                    var panel = new THREE.Mesh(
-                      new THREE.BoxGeometry(1.2, 0.8, 0.045),
-                      [edgeMat, edgeMat, edgeMat, edgeMat, faceMat, edgeMat]);
-                    panel.position.set(0, 1.02, 0);
-                    grp.add(panel);
-                    [-0.45, 0.45].forEach(function (px) {
-                      var post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.64, 0.05), standMat);
-                      post.position.set(px, 0.32, -0.02);
-                      grp.add(post);
-                      var foot = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.32), standMat);
-                      foot.position.set(px, 0.015, -0.02);
-                      grp.add(foot);
-                    });
+                    // flat floor decal, face up, a hair above the
+                    // floor so it never z-fights. The plane's
+                    // texture top points along the group's -Z;
+                    // with the same yaw the standing sign used
+                    // (group facing the viewpoint), that top
+                    // points AWAY from the viewpoint, so the text
+                    // reads upright looking down at the floor
+                    // from the Showroom viewpoint.
+                    var decal = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.8), faceMat);
+                    decal.rotation.x = -Math.PI / 2;
+                    decal.position.set(0, 0.012, 0);
+                    grp.add(decal);
                     var yaw = Math.atan2(VP.x - def.x, VP.z - def.z);
                     grp.position.set(def.x, 0, def.z);
                     grp.rotation.y = yaw;
                     grp.userData.plateText = def.text;
                     scene.add(grp);
-                    // a slim collider so the standing sign is solid
-                    var c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
-                    var hx = (c * 1.30 + s * 0.50) / 2, hz = (s * 1.30 + c * 0.50) / 2;
-                    addCollider({ minX: def.x - hx, maxX: def.x + hx, minZ: def.z - hz, maxZ: def.z + hz });
                     window.__showroomPlates.push({ text: def.text, x: def.x, z: def.z, yaw: yaw });
                   });
                 }

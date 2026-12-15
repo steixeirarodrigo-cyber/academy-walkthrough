@@ -9106,6 +9106,133 @@
                   if (!info.normOk) geo.computeVertexNormals();
                   worldGroup.add(new THREE.Mesh(geo, info.mat));
                 });
+                // test-placas (Dec 15, 2026): name plates for the
+                // three BGSU project sets in the Showroom. This is
+                // a PARALLEL TEST build only - the official page
+                // has no plates. Order from the east wall toward
+                // the centre of the lab (Rodrigo): Pick & Pack
+                // (Capstone 2, the FANUC cell with its pack/reject
+                // bins), Surface Defect Detection (Capstone 3, the
+                // cobot cell), Humanoid Material Handling (Phase
+                // 2, the humanoid cell). Each plate is a flat
+                // floor decal - like a floor painting - on the
+                // gray walkway OUTSIDE its cell's floor pad,
+                // centred on the pad, 0.30 m in front of the
+                // pad's front edge (the pads span z 0.58..4.98;
+                // their centres are x 6.03, 1.53 and -2.97).
+                // All three share one room-aligned yaw (pi):
+                // the text reads upright for a visitor on the
+                // walkway facing the station, the top of the
+                // letters pointing toward the station (+Z).
+                // White face, dark blue text - Rodrigo's
+                // white-and-blue rule.
+                // Same pass (Dec 15, 2026): five more decals in
+                // the identical style and yaw, each centred on
+                // its station and 0.30 m in front of its front
+                // edge, measured off the scene geometry:
+                // "Load and Pack" - the cobot + roller-conveyor
+                // cell under the Learning Center sign (equipment
+                // x -9.72..-8.07, centre -8.90; front edge of the
+                // tote stands z 0.32). "General Learning Benchs"
+                // (Rodrigo's spelling) - the two learning
+                // workbenches as one group (x -20.94..-13.85,
+                // centre -17.40; front edge of the bench tops
+                // z 1.65). "Modular Cells" - the fenced modular
+                // line (fence x -39.73..-31.14, front fence line
+                // z 0.84); the exact centre spot is blocked by
+                // the blue cabinet standing in front of the
+                // fence (x -36.12..-35.17, z 0.33..0.81), so the
+                // decal shifts east along the frontage to
+                // x -34.47, keeping the 0.30 m gap to the fence.
+                // "Pilot Project Example" - the Projects &
+                // Acceleration cells: two enclosures (x
+                // -35.5..-34.1 and -31.5..-30.3, south fronts
+                // z -9.15) with the aisle between them centred
+                // x -32.80; the decal sits at the aisle mouth,
+                // 0.30 m in front of the fronts. "AGV Enabled
+                // Storage" - at the ENTRANCE of the storage area
+                // (Rodrigo, Dec 15: "na entrada do Storage", his
+                // annotated screenshot): the storage zone is
+                // bounded on the room side by the green floor
+                // line at x -56.11..-55.96 (measured off the
+                // scene); the decal sits just OUTSIDE that line,
+                // its west edge 0.30 m east of the line's east
+                // edge, centred on the entrance of the serviced
+                // rack bay (the column the ForwardX forklift
+                // enters, SHELF_HOME x -57.31): z -5.82, the
+                // midpoint between the rack front plane
+                // (z -5.25) and the forklift lane (FORK_HOME
+                // z -6.39). It is a floor painting - the
+                // forklift passes over it, as Rodrigo chose.
+                function buildShowroomPlates() {
+                  var DEFS = [
+                    { text: "Pick & Pack", x: 6.03, z: -0.12 },
+                    { text: "Surface Defect Detection", x: 1.53, z: -0.12 },
+                    { text: "Humanoid Material Handling", x: -2.97, z: -0.12 },
+                    { text: "Load and Pack", x: -8.90, z: -0.38 },
+                    { text: "General Learning Benchs", x: -17.40, z: 0.95 },
+                    { text: "Modular Cells", x: -34.47, z: 0.14 },
+                    { text: "Pilot Project Example", x: -32.80, z: -9.85 },
+                    { text: "AGV Enabled Storage", x: -55.06, z: -5.82 }
+                  ];
+                  window.__showroomPlates = [];
+                  DEFS.forEach(function (def) {
+                    // crisp canvas face: white, navy border, navy
+                    // bold text word-wrapped to at most two lines
+                    var cv = document.createElement("canvas");
+                    cv.width = 1024; cv.height = 683;
+                    var g = cv.getContext("2d");
+                    g.fillStyle = "#ffffff";
+                    g.fillRect(0, 0, cv.width, cv.height);
+                    g.lineWidth = 12;
+                    g.strokeStyle = "#123f6e";
+                    g.strokeRect(22, 22, cv.width - 44, cv.height - 44);
+                    g.fillStyle = "#123f6e";
+                    g.textAlign = "center";
+                    g.textBaseline = "middle";
+                    var words = def.text.split(" ");
+                    function draw(fs) {
+                      g.font = "700 " + fs + "px system-ui, 'Segoe UI', Roboto, sans-serif";
+                      var lines = [], cur = "";
+                      for (var wi = 0; wi < words.length; wi++) {
+                        var trial = cur ? cur + " " + words[wi] : words[wi];
+                        if (g.measureText(trial).width <= 880 || !cur) cur = trial;
+                        else { lines.push(cur); cur = words[wi]; }
+                      }
+                      if (cur) lines.push(cur);
+                      return lines;
+                    }
+                    var fs = 128, lines = draw(fs);
+                    while (fs > 56 && (lines.length > 2 || lines.some(function (L) { return g.measureText(L).width > 880; }))) {
+                      fs -= 8; lines = draw(fs);
+                    }
+                    var lh = fs * 1.18, y0 = cv.height / 2 - (lines.length - 1) * lh / 2;
+                    lines.forEach(function (L, li) { g.fillText(L, cv.width / 2, y0 + li * lh); });
+                    var tx = new THREE.CanvasTexture(cv);
+                    if (THREE.SRGBColorSpace) tx.colorSpace = THREE.SRGBColorSpace;
+                    tx.anisotropy = 8;
+                    var faceMat = new THREE.MeshStandardMaterial({ map: tx, roughness: 0.65, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+                    var grp = new THREE.Group();
+                    // flat floor decal, face up, a hair above the
+                    // floor so it never z-fights. One shared
+                    // room-aligned yaw for every decal (pi): with
+                    // the plane lying flat, yaw pi points the
+                    // texture top toward +Z (the station), so
+                    // the text reads upright for a visitor on
+                    // the walkway facing the station.
+                    var decal = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.8), faceMat);
+                    decal.rotation.x = -Math.PI / 2;
+                    decal.position.set(0, 0.012, 0);
+                    grp.add(decal);
+                    var yaw = Math.PI;
+                    grp.position.set(def.x, 0, def.z);
+                    grp.rotation.y = yaw;
+                    grp.userData.plateText = def.text;
+                    scene.add(grp);
+                    window.__showroomPlates.push({ text: def.text, x: def.x, z: def.z, yaw: yaw });
+                  });
+                }
+                buildShowroomPlates();
                 // shadows: every lit mesh casts and receives; the
                 // building shell only receives, so the key light still
                 // reaches the interior as if through skylights

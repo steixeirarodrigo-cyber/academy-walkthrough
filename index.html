@@ -9155,15 +9155,17 @@
                 // annotated screenshots): the storage zone is
                 // bounded on the room side by the green floor
                 // line at x -56.10..-55.95 (measured off the
-                // scene, centre -56.03); the decal sits centred
-                // ON that line, straddling it like a threshold
-                // marker at the entrance of the serviced rack
-                // bay (the column the ForwardX forklift enters,
+                // scene). The decal sits fully on the ROOM side
+                // of that line, its west edge flush against the
+                // line's east edge (x -55.95, centre -55.35), at
+                // the entrance of the serviced rack bay (the
+                // column the ForwardX forklift enters,
                 // SHELF_HOME x -57.31): z -5.82, the midpoint
                 // between the rack front plane (z -5.25) and
-                // the forklift lane (FORK_HOME z -6.39). It is
-                // a floor painting - the forklift passes over
-                // it, as Rodrigo chose.
+                // the forklift lane (FORK_HOME z -6.39). (v66
+                // had it straddling the line and the line
+                // rendered across the text; Rodrigo redrew it
+                // flush on the room side.)
                 function buildShowroomPlates() {
                   var DEFS = [
                     { text: "Pick & Pack", x: 6.03, z: -0.12 },
@@ -9173,7 +9175,7 @@
                     { text: "General Learning Benchs", x: -17.40, z: 0.95 },
                     { text: "Modular Cells", x: -34.47, z: 0.14 },
                     { text: "Pilot Project Example", x: -32.80, z: -9.85 },
-                    { text: "AGV Enabled Storage", x: -56.03, z: -5.82 }
+                    { text: "AGV Enabled Storage", x: -55.35, z: -5.82 }
                   ];
                   window.__showroomPlates = [];
                   DEFS.forEach(function (def) {

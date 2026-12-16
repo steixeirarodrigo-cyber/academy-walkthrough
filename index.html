@@ -1031,6 +1031,16 @@
            at all and the fist pull no longer stands down
            for it. The fist pull and twist above are
            unchanged.
+         - v70 (Dec 16, 2026 — Rodrigo): the CONTROLLER
+           grab now holds a piece by the CONTACT POINT,
+           like the fist grab has since hands26 — vrTryGrab
+           records the piece's pose relative to the grip
+           at the take and the hold keeps that offset, no
+           snap to the piece's centre. And the fist
+           world-pull/twist gains drop to 30%:
+           VR_FIST_PULL_GAIN 5 -> 1.5, VR_FIST_TWIST_GAIN
+           0.5 -> 0.15 (directions, inversion and deadband
+           unchanged).
          A hand and a controller can be mixed (one of each). */
       var VR_HAND_JOINTS = [
         "wrist",
@@ -1771,7 +1781,9 @@
       // is inverted at the integration in
       // updateVRRealHands (Rodrigo's v61 test — the
       // twist turned the view against his hand).
-      var VR_FIST_TWIST_GAIN = 0.5;
+      // v70 (Rodrigo, Dec 16, 2026): 30% of that — 0.15;
+      // the inversion is unchanged.
+      var VR_FIST_TWIST_GAIN = 0.15;
       var VR_FIST_FINGERS = ["index-finger", "middle-finger", "ring-finger", "pinky-finger"];
       // closing-into-a-fist detector (hands18): a pinch is an
       // INDEX-ONLY curl — the thumb meets the index while the
@@ -4179,7 +4191,8 @@
       // the building travels for each metre the fisted
       // hand's wrist moves (5, halved at Rodrigo's v60
       // test word).
-      var VR_FIST_PULL_GAIN = 5;
+      // v70 (Rodrigo, Dec 16, 2026): 30% of that — 1.5.
+      var VR_FIST_PULL_GAIN = 1.5;
 
       function updateVR(dt) {
         var session = renderer.xr.getSession();
@@ -7641,12 +7654,18 @@
             if (en && en.grip) {
               en.grip.getWorldPosition(beltTv1);
               en.grip.getWorldQuaternion(beltTq1);
-              if (p.heldVia === "fist" && p.heldRelP) {
+              if (p.heldRelP) {
                 // hands26: a fist-held piece keeps the
                 // offset it had at the take — held by the
-                // contact point, like the controller
-                // (Rodrigo, Dec 14) — instead of centring
-                // on the grip
+                // contact point (Rodrigo, Dec 14) — instead
+                // of centring on the grip. v70 (Rodrigo,
+                // Dec 16, 2026): a CONTROLLER-held piece
+                // keeps its take offset the same way —
+                // vrTryGrab records heldRelP/heldRelQ for
+                // the squeeze and the A/X press alike — so
+                // this branch now serves every hold; the
+                // fixed-offset branch below remains only
+                // for a hold with no recorded take pose.
                 beltTv2.copy(p.heldRelP).applyQuaternion(beltTq1);
                 p.group.position.copy(beltTv1).add(beltTv2);
                 p.group.quaternion.copy(beltTq1).multiply(p.heldRelQ);
@@ -8080,12 +8099,18 @@
             if (en && en.grip) {
               en.grip.getWorldPosition(beltTv1);
               en.grip.getWorldQuaternion(beltTq1);
-              if (p.heldVia === "fist" && p.heldRelP) {
+              if (p.heldRelP) {
                 // hands26: a fist-held piece keeps the
                 // offset it had at the take — held by the
-                // contact point, like the controller
-                // (Rodrigo, Dec 14) — instead of centring
-                // on the grip
+                // contact point (Rodrigo, Dec 14) — instead
+                // of centring on the grip. v70 (Rodrigo,
+                // Dec 16, 2026): a CONTROLLER-held piece
+                // keeps its take offset the same way —
+                // vrTryGrab records heldRelP/heldRelQ for
+                // the squeeze and the A/X press alike — so
+                // this branch now serves every hold; the
+                // fixed-offset branch below remains only
+                // for a hold with no recorded take pose.
                 beltTv2.copy(p.heldRelP).applyQuaternion(beltTq1);
                 p.group.position.copy(beltTv1).add(beltTv2);
                 p.group.quaternion.copy(beltTq1).multiply(p.heldRelQ);
@@ -8233,6 +8258,21 @@
         best.heldBy = hand;
         best.heldEntry = entry;
         best.heldVia = via;
+        // v70 (Rodrigo, Dec 16, 2026): hold the piece by
+        // the CONTACT POINT — the exact spot where this
+        // controller's grip was when the grab pressed —
+        // exactly as the fist grab has done since hands26:
+        // record the piece's pose relative to the grip at
+        // the take; the stations' held-follow keeps that
+        // fixed offset for the whole hold, so the piece
+        // hangs from the grabbed point instead of snapping
+        // to its centre on the grip.
+        if (!best.heldRelP) { best.heldRelP = new THREE.Vector3(); best.heldRelQ = new THREE.Quaternion(); }
+        entry.grip.getWorldPosition(vrGrabV);
+        entry.grip.getWorldQuaternion(vrGrabQ);
+        vrGrabQInv.copy(vrGrabQ).invert();
+        best.heldRelP.copy(best.group.position).sub(vrGrabV).applyQuaternion(vrGrabQInv);
+        best.heldRelQ.copy(vrGrabQInv).multiply(best.group.quaternion);
         best.claimed = false;
         best.staged = false;
         return true;
@@ -8295,7 +8335,21 @@
             for (var ci2 = 0; ci2 < vrHands.length; ci2++) {
               if (vrHands[ci2].handedness === hand && vrHands[ci2].grip) ctrlEntry = vrHands[ci2];
             }
-            if (ctrlEntry) heldNow.p.heldEntry = ctrlEntry;
+            if (ctrlEntry) {
+              heldNow.p.heldEntry = ctrlEntry;
+              // v70: the hold changes hands — re-record
+              // the piece's pose relative to the
+              // controller grip NOW, so the piece does
+              // not pop at the take-over and from here
+              // hangs from the grip by the same relative
+              // offset it had at this moment.
+              if (!heldNow.p.heldRelP) { heldNow.p.heldRelP = new THREE.Vector3(); heldNow.p.heldRelQ = new THREE.Quaternion(); }
+              ctrlEntry.grip.getWorldPosition(vrGrabV);
+              ctrlEntry.grip.getWorldQuaternion(vrGrabQ);
+              vrGrabQInv.copy(vrGrabQ).invert();
+              heldNow.p.heldRelP.copy(heldNow.p.group.position).sub(vrGrabV).applyQuaternion(vrGrabQInv);
+              heldNow.p.heldRelQ.copy(vrGrabQInv).multiply(heldNow.p.group.quaternion);
+            }
             heldNow.p.heldVia = "trigger";
           }
           if (!vrFindHeld(hand)) vrTryGrab(hand, "trigger");

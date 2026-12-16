@@ -317,7 +317,6 @@
             <li><span><kbd>B</kbd> / <kbd>A</kbd></span> on the right controller: hold for 1 second for the next / previous viewpoint (<kbd>Y</kbd> / <kbd>X</kbd> on the left) — the destination plate counts the second down; let go early to cancel</li>
             <li><span><kbd>Sticks</kbd></span> left stick moves; the right stick starts off — click it (press it down) to switch it on or off</li>
             <li><span><kbd>Trigger</kbd></span> beside either conveyor: hold the trigger underneath the controller down to hold a part — let go of the trigger to drop it (the <kbd>A</kbd> button also works: press to grab, press again to let go)</li>
-            <li>VR: hold the trigger and pull/push to drag the building — a short hand movement carries it a long way, and your height never changes</li>
             <li><span><kbd>Hands</kbd></span> (Quest hand tracking, no controllers): hold a pinch for 1 second — right hand for the next viewpoint, left hand for the previous viewpoint (watch the little ring fill). Make a fist and pull sideways to turn. Controllers keep working as always.</li>
           </ul>
         </details>
@@ -1024,6 +1023,14 @@
            world-pull above is a drag driven by the fist
            classifier, not the pinch — the pinch itself still
            never drags.)
+         - v69 (Dec 16, 2026 — Rodrigo): the CONTROLLER
+           world-drag described in the history above is
+           REMOVED — visitors held the front index trigger
+           while reaching for a part and the drag fought
+           the grab, so the index trigger now does nothing
+           at all and the fist pull no longer stands down
+           for it. The fist pull and twist above are
+           unchanged.
          A hand and a controller can be mixed (one of each). */
       var VR_HAND_JOINTS = [
         "wrist",
@@ -2650,7 +2657,7 @@
                 // snap, not a pull: the anchor above already
                 // absorbed it, so don't move for it
                 if (vrHandDelta.lengthSq() < 0.04) {
-                  if (!vrWorldDrag) {
+                  { // v69: no controller drag remains to gate against — the pull always runs
                     // hands29: the reference-frame delta,
                     // rotated by the rig's yaw into scene
                     // space (the page's R_y convention —
@@ -3969,7 +3976,6 @@
             rig.position.set(SPAWN.x, yOff, SPAWN.z);
             rig.rotation.set(0, SPAWN.yaw, 0);
             session.addEventListener("end", function () {
-              vrWorldDrag = null; // no drag survives the session
               rig.position.set(0, 0, 0);
               rig.rotation.set(0, 0, 0);
               // leaving VR re-arms the buttons for the next press
@@ -4140,10 +4146,12 @@
       // with the lower face button did not work for him; the grab
       // belongs on this trigger). In the xr-standard gamepad layout
       // it is buttons[1]; the front index trigger is buttons[0].
-      // The two triggers now have separate jobs (world-drag,
-      // below): the squeeze underneath alone grabs conveyor parts,
-      // exactly as before, and the index trigger on top drags the
-      // world. Like the face buttons, an analog value counts as
+      // The squeeze underneath alone grabs conveyor parts,
+      // exactly as before; the index trigger on top has NO job
+      // (v69, Rodrigo, Dec 16, 2026: visitors held it while
+      // reaching for a part and its old world-drag fought the
+      // grab, so the drag was removed and the trigger is never
+      // read). Like the face buttons, an analog value counts as
       // down even when a browser never sets pressed. This trigger
       // is LEVEL-based, not edge-based (Rodrigo, Dec 4 correction):
       // vrTriggerDown reports whether it is held down RIGHT NOW,
@@ -4158,122 +4166,21 @@
         var btns = gp.buttons || [];
         return vrButtonIsDown(btns[1]);
       }
-      // The INDEX (top) trigger, buttons[0] — read separately from
-      // the squeeze trigger above; it drives world-drag locomotion.
-      function vrIndexTriggerDown(gp) {
-        var btns = gp.buttons || [];
-        return vrButtonIsDown(btns[0]);
-      }
-      /* ============ world-drag locomotion (VR only) ==============
-         Gravity-Sketch style: hold a controller's INDEX (top)
-         trigger and the world itself is grabbed — pull the hand
-         toward you and the building comes with it (you advance
-         into the scene); push the hand away and the building
-         moves away. On the press, vrWorldDragHold records that
-         hand's current world position and the rig's current
-         position; while the trigger stays held, each frame sets
-         rig.position = rigStart + (handStart - handNow) on the
-         floor plane, on the same rig the thumbstick glide, the
-         smooth turn and the viewpoint jumps already move, so all
-         of them compose. Two refinements (Rodrigo, Dec 9): the
-         drag NEVER changes height — the rig's Y stays exactly
-         where it was when the trigger was pressed, however the
-         hand moves up or down — and the travel is amplified
-         tenfold (DRAG_GAIN below), so a short pull or push of
-         the hand carries the building about ten times as far.
-         On release the drag stops at once: the
-         state is simply dropped — no snap-back, no velocity,
-         no drift. Either hand can drag; while one hand drags,
-         the other hand's trigger is ignored (the first hand
-         that grabbed wins) until the first releases. A hand
-         that is holding a conveyor part does not start a drag —
-         part grabbing stays on the squeeze trigger underneath,
-         exactly as before. Desktop and touch get no world-drag:
-         this is driven only from updateVR's gamepad reading.
-         One correction to the raw formula: the controller grips
-         are children of the rig, so a grip's raw world position
-         already includes the rig's own movement — using it
-         directly would feed the drag back into itself and the
-         world would snap back the moment the hand stopped.
-         handNow is therefore first shifted back by the rig's
-         movement since the grab (handNowFree below), which is
-         the hand's world position as if the rig had not moved;
-         with that, the formula above is exact and stable. */
-      var vrWorldDrag = null; // { hand, entry, handStart, rigStart }
-      var vrDragNow = new THREE.Vector3();
-      var vrDragFree = new THREE.Vector3();
-      // how far the building travels for each metre the hand
-      // moves while world-dragging (Rodrigo, Dec 9: ten times
-      // the hand's own movement)
-      var DRAG_GAIN = 10;
+      // v69 (Rodrigo, Dec 16, 2026): the controller world-drag
+      // is REMOVED. Visitors held the front INDEX trigger
+      // (buttons[0]) while reaching for a part and the drag
+      // fought the grab, so the index trigger now does nothing
+      // at all: updateVR never reads a controller's buttons[0]
+      // and no code path moves the rig from it. What stays,
+      // untouched: the squeeze-trigger grab, the B/A
+      // hold-to-jump, and the fist world-pull — a HAND gesture
+      // whose own gain is the constant below.
       // hands29: the FIST world-pull's own gain — how far
       // the building travels for each metre the fisted
-      // hand's wrist moves. hands28 ran the pull on
-      // DRAG_GAIN above; Rodrigo's v60 test asked for
-      // half the gain on the pull (and on the twist), so
-      // the fist gets its own constant at 5 and the
-      // controller's DRAG_GAIN — and its drag's feel —
-      // stay exactly as they were.
+      // hand's wrist moves (5, halved at Rodrigo's v60
+      // test word).
       var VR_FIST_PULL_GAIN = 5;
-      // entryOverride (TEST build, hand tracking): a tracked
-      // hand feeds this same drag through a stand-in entry
-      // ({ grip: wrist joint, connected: tracked }) instead of
-      // a controller's vrHands entry. Controller calls pass two
-      // arguments and behave exactly as before.
-      function vrWorldDragHold(hand, down, entryOverride) {
-        // hands7: the tracked (virtual) hand can never drag.
-        // While that side's real hand is tracked, the input
-        // source behind this side IS the hand — its grip entry
-        // is driven by the hand's own pose and its gamepad's
-        // buttons[0] is the pinch — so a drag call for that
-        // side is refused outright, and a drag it somehow owns
-        // is cancelled. This covers every caller, including
-        // the entryOverride stand-in entry the TEST build once
-        // fed from the hand pass (no current caller passes it).
-        if (vrRealHandTracked(hand)) {
-          if (vrWorldDrag && vrWorldDrag.hand === hand) vrWorldDrag = null;
-          return;
-        }
-        if (vrWorldDrag) {
-          if (vrWorldDrag.hand !== hand) return; // first hand wins
-          if (!down || !vrWorldDrag.entry || !vrWorldDrag.entry.connected) {
-            vrWorldDrag = null; // released (or controller gone): stop clean
-            return;
-          }
-          vrWorldDrag.entry.grip.getWorldPosition(vrDragNow);
-          vrDragFree.copy(vrDragNow).sub(rig.position).add(vrWorldDrag.rigStart);
-          // floor-plane travel only, amplified: the rig moves
-          // opposite the hand's horizontal movement, times
-          // DRAG_GAIN. The Y is never written here, so the
-          // height stays exactly at rigStart.y for the whole
-          // drag (Rodrigo, Dec 9) — the old 0.2–15 m eye-height
-          // clamp is gone with it, since the drag can no longer
-          // change the height at all.
-          rig.position.x = vrWorldDrag.rigStart.x +
-            (vrWorldDrag.handStart.x - vrDragFree.x) * DRAG_GAIN;
-          rig.position.z = vrWorldDrag.rigStart.z +
-            (vrWorldDrag.handStart.z - vrDragFree.z) * DRAG_GAIN;
-          return;
-        }
-        if (!down) return;
-        if (hand !== "left" && hand !== "right") return;
-        // a hand holding a conveyor part is busy: no world-drag
-        if (vrFindHeld(hand)) return;
-        var entry = entryOverride || null;
-        if (!entry) {
-          for (var i = 0; i < vrHands.length; i++) {
-            if (vrHands[i].handedness === hand) entry = vrHands[i];
-          }
-        }
-        if (!entry || !entry.grip) return;
-        vrWorldDrag = {
-          hand: hand,
-          entry: entry,
-          handStart: new THREE.Vector3(),
-          rigStart: rig.position.clone()
-        };
-        entry.grip.getWorldPosition(vrWorldDrag.handStart);
-      }
+
       function updateVR(dt) {
         var session = renderer.xr.getSession();
         if (!session) return;
@@ -4343,22 +4250,11 @@
             if (hand === "left" || hand === "right") vrSqueezeDown[hand] = sqDown;
             vrTriggerHold(hand, sqDown);
           }
-          // the INDEX (top) trigger of this same controller, read
-          // separately: while it is held (and this hand is not
-          // holding a conveyor part) it drags the world itself —
-          // see vrWorldDragHold above. Level-based like the
-          // squeeze trigger: held means dragging, up means stop.
-          // hands7: a HAND input source also reports a gamepad,
-          // and its buttons[0] is the pinch itself — feeding it
-          // here made every pinch-hold secretly world-drag
-          // (x10) through the whole hold, and kept dragging on
-          // the stale pre-jump anchor after the viewpoint jump
-          // fired mid-hold, which is why the pinch landed "in
-          // other places" on the Quest while the A/B buttons
-          // landed exactly. Hand sources never feed the drag:
-          // world drag belongs to the physical controllers
-          // only (Rodrigo: "Remova o arrastar na mao virtual").
-          vrWorldDragHold(hand, !src.hand && vrIndexTriggerDown(gp));
+          // the INDEX (top) trigger of this same controller is
+          // deliberately NOT read (v69, Rodrigo, Dec 16, 2026):
+          // it used to drag the world from here, but visitors
+          // hold it while reaching for a part and the drag
+          // fought the grab — the trigger now does nothing.
           if (src.handedness === "right") {
             // the stick click toggles the right stick on/off —
             // edge detection, so one press fires exactly one
@@ -8374,9 +8270,6 @@
       // gamepad is never read (its buttons[0] is the pinch).
       var vrSqueezeDown = { left: false, right: false };
       function vrTriggerHold(hand, down) {
-        // while this hand is world-dragging (index trigger held),
-        // the squeeze does not also pick up a part mid-drag
-        if (vrWorldDrag && vrWorldDrag.hand === hand) return;
         if (down) {
           // hands28: controller priority. The tracked fist
           // can silently hold this hand's part (a hand

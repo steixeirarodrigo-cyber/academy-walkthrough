@@ -316,7 +316,7 @@
           <ul class="keys">
             <li><span><kbd>B</kbd> / <kbd>A</kbd></span> on the right controller: hold for 1 second for the next / previous viewpoint (<kbd>Y</kbd> / <kbd>X</kbd> on the left) — the destination plate counts the second down; let go early to cancel</li>
             <li><span><kbd>Sticks</kbd></span> left stick moves; the right stick starts off — click it (press it down) to switch it on or off</li>
-            <li><span><kbd>Trigger</kbd></span> beside either conveyor: hold the trigger underneath the controller down to hold a part — let go of the trigger to drop it (the <kbd>A</kbd> button also works: press to grab, press again to let go)</li>
+            <li><span><kbd>Trigger</kbd></span> beside either conveyor: hold the trigger underneath the controller — or the front trigger — down to hold a part — let go to drop it (the <kbd>A</kbd> button also works: press to grab, press again to let go)</li>
             <li><span><kbd>Hands</kbd></span> (Quest hand tracking, no controllers): hold a pinch for 1 second — right hand for the next viewpoint, left hand for the previous viewpoint (watch the little ring fill). Make a fist and pull sideways to turn. Controllers keep working as always.</li>
           </ul>
         </details>
@@ -326,7 +326,7 @@
           Enter VR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v73</p>
+        <p class="alt" id="buildTag">Version: v74</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -2317,7 +2317,9 @@
         // fist-held part earlier this frame; the fist
         // path takes nothing new and releases nothing
         // while the squeeze is down.
-        if (vrSqueezeDown[en.handedness]) {
+        // v74: the front trigger owns the hand the same
+        // way while IT is down (vrFrontDown).
+        if (vrSqueezeDown[en.handedness] || vrFrontDown[en.handedness]) {
           if (en.fist) vrDbgReject(en, now, "sqz", "this side's squeeze trigger is held down - the controller owns this hand's grabs while it is down");
           return false;
         }
@@ -4159,25 +4161,33 @@
       // with the lower face button did not work for him; the grab
       // belongs on this trigger). In the xr-standard gamepad layout
       // it is buttons[1]; the front index trigger is buttons[0].
-      // The squeeze underneath alone grabs conveyor parts,
-      // exactly as before; the index trigger on top has NO job
-      // (v69, Rodrigo, Dec 16, 2026: visitors held it while
-      // reaching for a part and its old world-drag fought the
-      // grab, so the drag was removed and the trigger is never
-      // read). Like the face buttons, an analog value counts as
-      // down even when a browser never sets pressed. This trigger
-      // is LEVEL-based, not edge-based (Rodrigo, Dec 4 correction):
-      // vrTriggerDown reports whether it is held down RIGHT NOW,
-      // and updateVR hands that level to vrTriggerHold every frame
-      // — while it is down the hand holds its part, and the frame
-      // it comes back up the part is released. No previous-state
-      // edge detection here: holding is a state, not a press.
+      // The squeeze underneath grabs conveyor parts, exactly as
+      // before — and since v74 (Rodrigo, Dec 17, 2026) the front
+      // index trigger on top grabs too, through the same
+      // level-based hold under its own "front" via: most
+      // visitors reach for it first. (In v69 its old world-drag
+      // was removed because visitors held it while reaching for
+      // a part and the drag fought the grab; the drag stays
+      // removed — the trigger now only holds and releases
+      // parts.) Like the face buttons, an analog value counts as
+      // down even when a browser never sets pressed. These
+      // triggers are LEVEL-based, not edge-based (Rodrigo, Dec 4
+      // correction): vrTriggerDown / vrFrontTriggerDown report
+      // whether the trigger is held down RIGHT NOW, and updateVR
+      // hands that level to vrTriggerHold every frame — while it
+      // is down the hand holds its part, and the frame it comes
+      // back up the part is released. No previous-state edge
+      // detection here: holding is a state, not a press.
       function vrButtonIsDown(b) {
         return !!(b && (b.pressed || (typeof b.value === "number" && b.value > 0.55)));
       }
       function vrTriggerDown(gp) {
         var btns = gp.buttons || [];
         return vrButtonIsDown(btns[1]);
+      }
+      function vrFrontTriggerDown(gp) {
+        var btns = gp.buttons || [];
+        return vrButtonIsDown(btns[0]);
       }
       // v69 (Rodrigo, Dec 16, 2026): the controller world-drag
       // is REMOVED. Visitors held the front INDEX trigger
@@ -4188,6 +4198,11 @@
       // untouched: the squeeze-trigger grab, the B/A
       // hold-to-jump, and the fist world-pull — a HAND gesture
       // whose own gain is the constant below.
+      // v74 (Rodrigo, Dec 17, 2026): the index trigger gains a
+      // NEW job — grabbing parts, like the squeeze (see
+      // vrFrontTriggerDown and vrTriggerHold's "front" via).
+      // The drag itself stays removed: no code path moves
+      // the rig from buttons[0].
       // hands29: the FIST world-pull's own gain — how far
       // the building travels for each metre the fisted
       // hand's wrist moves (5, halved at Rodrigo's v60
@@ -4204,6 +4219,8 @@
         // fist path is never gated by a stale level
         vrSqueezeDown.left = false;
         vrSqueezeDown.right = false;
+        vrFrontDown.left = false;
+        vrFrontDown.right = false;
         // hands31: the same re-earning for the button
         // hold's plate values — updateVR's hold steps
         // below set them for this frame, and the hand
@@ -4263,12 +4280,17 @@
             var sqDown = vrTriggerDown(gp);
             if (hand === "left" || hand === "right") vrSqueezeDown[hand] = sqDown;
             vrTriggerHold(hand, sqDown);
+            // v74 (Rodrigo, Dec 17, 2026): the front INDEX
+            // trigger (buttons[0]) of this same controller
+            // grabs too — most visitors reach for it first —
+            // through the same level-based hold, under its
+            // own "front" via, alongside the squeeze. Its
+            // v69 world-drag does NOT come back: read here,
+            // this trigger only ever holds or releases a part.
+            var frDown = vrFrontTriggerDown(gp);
+            if (hand === "left" || hand === "right") vrFrontDown[hand] = frDown;
+            vrTriggerHold(hand, frDown, "front");
           }
-          // the INDEX (top) trigger of this same controller is
-          // deliberately NOT read (v69, Rodrigo, Dec 16, 2026):
-          // it used to drag the world from here, but visitors
-          // hold it while reaching for a part and the drag
-          // fought the grab — the trigger now does nothing.
           if (src.handedness === "right") {
             // the stick click toggles the right stick on/off —
             // edge detection, so one press fires exactly one
@@ -7683,28 +7705,33 @@
         if (p.fv.y <= 0 && p.group.position.y + partLowestY(p) <= surf.y + 0.001) return surf;
         return null;
       }
-      function flySnapAxis(v) {
-        var ax = Math.abs(v.x), ay = Math.abs(v.y), az = Math.abs(v.z);
-        if (ax >= ay && ax >= az) v.set(v.x < 0 ? -1 : 1, 0, 0);
-        else if (ay >= az) v.set(0, v.y < 0 ? -1 : 1, 0);
-        else v.set(0, 0, v.z < 0 ? -1 : 1);
-        return v;
-      }
-      // the nearest axis-aligned orientation to q — a thrown
-      // piece comes to rest flat, the way a dropped one does
-      function snappedQuat(q, out) {
-        var cx = flySnapAxis(new THREE.Vector3(1, 0, 0).applyQuaternion(q));
-        var cy = flySnapAxis(new THREE.Vector3(0, 1, 0).applyQuaternion(q));
-        var cz = new THREE.Vector3().crossVectors(cx, cy);
-        if (cz.lengthSq() < 0.25) { out.identity(); return out; }
-        cx.crossVectors(cy, cz);
-        out.setFromRotationMatrix(new THREE.Matrix4().makeBasis(cx, cy, cz));
+      // v74 (Rodrigo, Dec 17, 2026): a thrown piece comes to
+      // rest FLAT — face-up exactly as it rides the belt, or
+      // flipped over to the other side — never standing on
+      // an edge. Which side is read from where the piece's
+      // own +Y axis points at settle time (up -> face-up,
+      // down -> flipped); the yaw is kept from the piece's
+      // X axis projected onto the floor plane.
+      function flatRestQuat(q, out) {
+        var up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+        var yw = new THREE.Vector3(0, up.y < 0 ? -1 : 1, 0);
+        var xw = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+        xw.y = 0;
+        if (xw.lengthSq() < 0.01) {
+          xw = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+          xw.y = 0;
+          if (xw.lengthSq() < 0.01) xw.set(1, 0, 0);
+        }
+        xw.normalize();
+        var zw = new THREE.Vector3().crossVectors(xw, yw);
+        xw.crossVectors(yw, zw);
+        out.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xw, yw, zw));
         return out;
       }
-      // rest on a surface at height surfY, orientation snapped
+      // rest on a surface at height surfY, orientation flat
       function settleFlyFloor(p, surfY) {
         if (!p.snapQ) p.snapQ = new THREE.Quaternion();
-        snappedQuat(p.group.quaternion, p.snapQ);
+        flatRestQuat(p.group.quaternion, p.snapQ);
         p.group.quaternion.copy(p.snapQ);
         p.group.position.y = surfY - partLowestY(p);
         p.state = "floor";
@@ -8428,9 +8455,10 @@
       // The part this hand is holding right now, whichever
       // conveyor it came from: { p, loop } or null. A part also
       // remembers HOW it was taken (p.heldVia): "trigger" while
-      // the squeeze trigger is holding it, "button" when the A/X
-      // press-toggle took it — the trigger letting go only drops
-      // a part the trigger itself is holding, so the two controls
+      // the squeeze trigger is holding it, "front" while the
+      // front index trigger is (v74), "button" when the A/X
+      // press-toggle took it — a trigger letting go only drops
+      // a part that trigger itself is holding, so the controls
       // never fight over the same part.
       function vrFindHeld(hand) {
         var i, p;
@@ -8534,6 +8562,11 @@
       // let go over one. A part taken with the A/X press-toggle
       // (heldVia "button") is NOT dropped by the trigger coming
       // up: that hold is the A button's to end, on its next press.
+      // v74 (Rodrigo, Dec 17, 2026): the FRONT index trigger
+      // shares this same hold, under the via "front" — the via
+      // parameter below says which control owns the hold, and
+      // each control's release drops only its own. (The
+      // two-argument call is the squeeze, exactly as before.)
       // hands28: each side's squeeze-trigger level as last
       // read by updateVR's gamepad pass (which runs before
       // the hand pass every frame). vrHandGrabTick keys
@@ -8541,7 +8574,10 @@
       // controller sources write it — a hand source's
       // gamepad is never read (its buttons[0] is the pinch).
       var vrSqueezeDown = { left: false, right: false };
-      function vrTriggerHold(hand, down) {
+      // v74: the same level memory for the front trigger
+      var vrFrontDown = { left: false, right: false };
+      function vrTriggerHold(hand, down, via) {
+        via = via || "trigger";
         if (down) {
           // hands28: controller priority. The tracked fist
           // can silently hold this hand's part (a hand
@@ -8556,7 +8592,7 @@
           // pegar a peça".) While the squeeze is down it
           // OWNS the hold: a fist-held part is handed
           // over — heldEntry re-points at the controller
-          // entry, heldVia becomes "trigger" — so it
+          // entry, heldVia becomes the via — so it
           // follows the grip like any controller grab and
           // this trigger's release drops it. In pure hand
           // tracking no squeeze is ever down, so the fist
@@ -8582,12 +8618,12 @@
               heldNow.p.heldRelP.copy(heldNow.p.group.position).sub(vrGrabV).applyQuaternion(vrGrabQInv);
               heldNow.p.heldRelQ.copy(vrGrabQInv).multiply(heldNow.p.group.quaternion);
             }
-            heldNow.p.heldVia = "trigger";
+            heldNow.p.heldVia = via;
           }
-          if (!vrFindHeld(hand)) vrTryGrab(hand, "trigger");
+          if (!vrFindHeld(hand)) vrTryGrab(hand, via);
         } else {
           var h = vrFindHeld(hand);
-          if (h && h.p.heldVia === "trigger") {
+          if (h && h.p.heldVia === via) {
             if (h.loop) releaseOvalPart(h.p); else releasePart(h.p);
           }
         }

@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v75-ar</p>
+        <p class="alt" id="buildTag">Version: v76-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -4135,6 +4135,16 @@
           var savedClearAlpha = renderer.getClearAlpha();
           scene.background = null;
           renderer.setClearAlpha(0);
+          // v76-ar: in passthrough the visitor's real hands are
+          // already visible — the drawn hands would render on
+          // top of them, so their two materials stop drawing
+          // for the length of the AR session. Material.visible
+          // only stops the render: the mesh.visible flags the
+          // grab and fist logic reads as "hand tracked" are
+          // untouched, and both materials are restored by the
+          // session's end listener below.
+          vrHandSkinMat.visible = false;
+          vrHandPalmMat.visible = false;
           // Spawn on the Lobby viewpoint (SPAWN), exactly as
           // enterVR places the rig; with local-floor the rig
           // stands on the floor (y = 0).
@@ -4143,6 +4153,8 @@
           session.addEventListener("end", function () {
             scene.background = savedBackground;
             renderer.setClearAlpha(savedClearAlpha);
+            vrHandSkinMat.visible = true;
+            vrHandPalmMat.visible = true;
             rig.position.set(0, 0, 0);
             rig.rotation.set(0, 0, 0);
             // leaving AR re-arms the buttons for the next press

@@ -170,6 +170,21 @@
       #vrBtnCard:focus-visible { outline: 2px solid #7db8ec; outline-offset: 2px; }
       #vrBtnCard svg { width: 19px; height: 19px; flex: none; }
       body.vr-ok #vrBtnCard { display: inline-flex; }
+      /* Enter AR (v75-ar): shown only when the browser offers
+         immersive-ar (body.ar-ok is set by the script after
+         isSessionSupported, the same way as vr-ok) */
+      #arBtnCard {
+        appearance: none; cursor: pointer; width: 100%; margin-top: 10px;
+        background: transparent; color: #cfe3f2; font: inherit; font-size: 14.5px; font-weight: 600;
+        padding: 11px 16px; min-height: 44px; border-radius: 9px;
+        border: 1.5px solid var(--accent);
+        display: none; align-items: center; justify-content: center; gap: 8px;
+        touch-action: manipulation;
+      }
+      #arBtnCard:hover { background: rgba(47, 127, 208, 0.18); }
+      #arBtnCard:focus-visible { outline: 2px solid #7db8ec; outline-offset: 2px; }
+      #arBtnCard svg { width: 19px; height: 19px; flex: none; }
+      body.ar-ok #arBtnCard { display: inline-flex; }
       #vrBtn { display: none; }
       body.vr-ok #vrBtn { display: inline-flex; }
       #vrBtnCard, #vrBtn { touch-action: manipulation; }
@@ -325,8 +340,12 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
           Enter VR
         </button>
+        <button id="arBtnCard" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="3.2"/></svg>
+          Enter AR
+        </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v74</p>
+        <p class="alt" id="buildTag">Version: v75-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -573,7 +592,13 @@
 
       /* ================= scene setup ================================= */
       var container = document.getElementById("scene");
-      var renderer = new THREE.WebGLRenderer({ antialias: true });
+      var renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      // alpha: true (v75-ar) lets an AR session show the real
+      // room through the canvas wherever the scene paints
+      // nothing (enterAR drops the scene background to null
+      // and the clear alpha to 0 for the session); the opaque
+      // scene background covers the canvas everywhere else,
+      // so Walk, Overview and VR render exactly as before.
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
       // Lit rendering (Rodrigo, Dec 9, 2026 — "mais fotorealista"): ACES
@@ -4048,6 +4073,122 @@
           }
         }).catch(function () { /* no VR here — buttons stay hidden */ });
       }
+
+      /* ================= WebXR (AR) — v75-ar ======================
+         TEST build (Rodrigo, Dec 18, 2026): the same lab in
+         augmented reality on the Quest 3. The Enter AR button
+         on the start card stays hidden unless the browser
+         offers an immersive-ar session (checkArSupport below,
+         the same isSessionSupported pattern as Enter VR).
+         While the AR session runs, the scene's sky colour is
+         dropped (scene.background = null) and the clear alpha
+         set to 0, so the Quest's passthrough shows the real
+         room wherever the page paints nothing; the lab's own
+         floor, stations and pieces stay exactly as they are.
+         Both settings — and the rig — are restored the moment
+         the session ends. The spawn is the Lobby viewpoint:
+         the rig is set from the same SPAWN constant
+         (= VIEWPOINTS[0]) enterVR uses, and once the session
+         is presenting, goToViewpoint(0, true) — the call the
+         pinch holds and the A/B buttons share — places the
+         HEAD on that spot, head-offset compensation included.
+         No new movement system, and the controller world-drag
+         removed in v69 does not come back. Every interaction
+         inside (hand tracking, pinch jumps, fist pull,
+         controller grab, throw physics) is the VR code
+         untouched: an AR session is just another presenting
+         session to it. */
+      var arBtnCard = document.getElementById("arBtnCard");
+      var arBusy = false;
+      function enterAR() {
+        if (!navigator.xr || arBusy || vrBusy || renderer.xr.isPresenting) return;
+        arBusy = true;
+        showVrMsg("Starting AR\u2026");
+        function failAR(err) {
+          arBusy = false;
+          var why = (err && err.name) ? err.name : "the browser refused the session";
+          var msg = "AR didn't start (" + why + ").";
+          if (vrEmbedded || vrPolicyBlocked()) {
+            msg += " This page is open inside another page, which can block AR \u2014 open the walkthrough link directly in the Quest browser and press Enter AR there.";
+          } else {
+            msg += " Point at Enter AR and pull the trigger once more.";
+          }
+          showVrMsg(msg);
+        }
+        // "local-floor" is REQUIRED (not optional, as in VR):
+        // without the real floor there is no 1:1 lab to stand
+        // in, so a browser that cannot offer it refuses the
+        // session outright instead of entering at a fallback
+        // height. "hit-test" and "anchors" are optional —
+        // requested now so later AR work can use them; nothing
+        // in this build reads them yet.
+        renderer.xr.setReferenceSpaceType("local-floor");
+        navigator.xr.requestSession("immersive-ar", {
+          requiredFeatures: ["local-floor"],
+          optionalFeatures: ["hit-test", "anchors"]
+        }).then(function (session) {
+          // Passthrough: no scene background and a zero clear
+          // alpha — the compositor shows the real room behind
+          // everything the page draws. The previous values are
+          // restored by the session's end listener below.
+          var savedBackground = scene.background;
+          var savedClearAlpha = renderer.getClearAlpha();
+          scene.background = null;
+          renderer.setClearAlpha(0);
+          // Spawn on the Lobby viewpoint (SPAWN), exactly as
+          // enterVR places the rig; with local-floor the rig
+          // stands on the floor (y = 0).
+          rig.position.set(SPAWN.x, 0, SPAWN.z);
+          rig.rotation.set(0, SPAWN.yaw, 0);
+          session.addEventListener("end", function () {
+            scene.background = savedBackground;
+            renderer.setClearAlpha(savedClearAlpha);
+            rig.position.set(0, 0, 0);
+            rig.rotation.set(0, 0, 0);
+            // leaving AR re-arms the buttons for the next press
+            arBusy = false;
+            showVrMsg(null);
+          });
+          var p = null;
+          try { p = renderer.xr.setSession(session); } catch (e) { p = null; }
+          if (p && p.then) {
+            return p.then(function () {
+              // Presenting now: let the viewpoint machinery
+              // put the HEAD on the Lobby spot — the same
+              // head-offset compensation a pinch or A/B jump
+              // gets — instead of leaving the head wherever
+              // the visitor happens to stand in the room.
+              goToViewpoint(0, true);
+              showVrMsg(null);
+            }, function (err) {
+              try { session.end(); } catch (e) {}
+              throw err;
+            });
+          }
+          goToViewpoint(0, true);
+          showVrMsg(null);
+        }).then(function () {}, failAR);
+      }
+      // Press, not just click — the same reasoning as
+      // bindVrButton: pointerdown always lands, and it still
+      // counts as the user gesture requestSession requires.
+      function bindArButton(btn) {
+        if (!btn) return;
+        btn.addEventListener("pointerdown", function (e) {
+          if (e.button !== undefined && e.button !== 0) return;
+          enterAR();
+        });
+        btn.addEventListener("click", enterAR);
+      }
+      bindArButton(arBtnCard);
+      function checkArSupport() {
+        if (!navigator.xr || !navigator.xr.isSessionSupported) return;
+        navigator.xr.isSessionSupported("immersive-ar").then(function (ok) {
+          if (!ok) return;
+          document.body.classList.add("ar-ok");
+        }).catch(function () { /* no AR here — button stays hidden */ });
+      }
+      checkArSupport();
 
       // VR locomotion, run each frame while presenting. Collisions are
       // the desktop ones, simplified: the head's floor position is

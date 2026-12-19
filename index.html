@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v83-ar</p>
+        <p class="alt" id="buildTag">Version: v84-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1482,6 +1482,16 @@
       }
       var vrDestPlate = vrMakeTextPlate(0.52, 0.13, 1024, 256);
       vrDestPlate.mesh.position.set(0, 0.315, -1.2);
+      // v84-ar: the return-to-mini hold's own clock plate —
+      // a small plate near the centre of the view, drawn
+      // by arReturnGestureTick (in tick) while both
+      // squeezes are held in full-scale AR, in the same
+      // canvas/clock style as the destination plate. Its
+      // charging ring is also the diagnostic: if it never
+      // appears on device, the page is not seeing the
+      // squeezes there at all.
+      var arReturnPlate = vrMakeTextPlate(0.30, 0.13, 1024, 256);
+      arReturnPlate.mesh.position.set(0, 0.02, -1.2);
       // hands19: HAND DEBUG — a live diagnostics readout
       // for the real-hand input path (see build_hands19.py
       // for the full brief). Observation only: nothing in
@@ -4387,6 +4397,9 @@
             arMiniSel = -1; arMiniSelT0 = 0; arMiniCountT0 = 0; arMiniPrevContact = -1;
             arMiniDrag = null; arMiniReturnT0 = 0;
             if (arMiniSelPlate) arMiniSelPlate.mesh.visible = false;
+            // v84-ar: the return hold and its clock end too
+            arMiniReturnProg = 0;
+            if (arReturnPlate) arReturnPlate.mesh.visible = false;
             rig.scale.set(1, 1, 1);
             rig.position.set(0, 0, 0);
             rig.rotation.set(0, 0, 0);
@@ -4528,7 +4541,24 @@
          10 s under a name plate of its own, and A or B
          held anywhere runs the countdown on that plate.
          (4) In full-scale AR, both squeezes held for 1 s
-         bring the mini back (see updateVR). */
+         bring the mini back (see updateVR).
+
+         v84-ar (Dec 19, Rodrigo's v83 test): three fixes.
+         (1) The return hold MOVED from updateVR into
+         tick's AR assertion (arReturnGestureTick reads
+         both squeezes directly there) — on the Quest it
+         never fired from updateVR, though the same code
+         fires headlessly even through the real tick loop,
+         so the read now sits on the one AR path whose
+         per-frame work is visible on device, with a clock
+         plate showing the hold charging. (2) Full-scale
+         AR has ONE visibility set: shell, red columns,
+         injection machines and floor all follow the
+         building toggle together (in the mini both
+         groups stay out, as before). (3) The mini can
+         now be lowered until its floor rests on the real
+         floor (arMiniMinViewY) instead of floating at
+         the old 0.25 m centre clamp. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -4541,7 +4571,25 @@
       // miniature can be enlarged and carried around the
       // room but never lost or shrunk to nothing
       var AR_MINI_K_MIN = 10, AR_MINI_K_MAX = 90;
-      var AR_MINI_VIEW_MIN_Y = 0.25, AR_MINI_VIEW_MAX_Y = 2.2;
+      var AR_MINI_VIEW_MAX_Y = 2.2;
+      // v84-ar (Rodrigo, Dec 19, 2026): the mini's lower
+      // bound is the FLOOR's, not the centre's — until
+      // v83 the centre could not sink below 0.25 m, which
+      // left the mini's floor floating a quarter metre
+      // over the room's ("dragging the mini down stops
+      // with a gap"). The bound is exact now: the centre
+      // may sink until the mini floor's top — the v82
+      // slab's top, at model y = -0.002 — rests on the
+      // room's floor (view y = 0), and no lower, at any
+      // zoom: arMiniMinViewY gives the centre's minimum
+      // for the scale in force, and the manipulation,
+      // the drag and the saved-state load all clamp by
+      // it. (A point at model height Y stands at view
+      // height arMiniView.y + Y / arMiniK — arMiniApply's
+      // own solve — so the floor rests exactly when the
+      // centre reaches -Y / K.)
+      var AR_MINI_FLOOR_MODEL_Y = -0.002; // the mini floor slab's top, model coords
+      function arMiniMinViewY(k) { return -AR_MINI_FLOOR_MODEL_Y / k; }
       var AR_MINI_VIEW_MIN_R = 0.5, AR_MINI_VIEW_MAX_R = 4.5;
       var arMiniGroup = null;
       var arMiniFloorSlab = null; // v82-ar: the mini's own floor slab (see buildArMiniMarkers)
@@ -4576,6 +4624,7 @@
       var arMiniSelPlate = null; // v83-ar: the name/clock plate above the latched ball (built with the markers)
       var arMiniDrag = null; // v83-ar: the left-squeeze drag snapshot, while the left squeeze alone is held
       var arMiniReturnT0 = 0; // v83-ar: the full-scale two-squeeze return hold's start (see updateVR)
+      var arMiniReturnProg = 0; // v84-ar: the return hold's progress 0..1, drawn on arReturnPlate (v84-ar: the hold itself is read in tick now — see arReturnGestureTick)
       var arMiniGripL = new THREE.Vector3(), arMiniGripR = new THREE.Vector3();
       (function buildArMiniMarkers() {
         arMiniGroup = new THREE.Group();
@@ -4678,7 +4727,7 @@
           // stale or hand-edited value can never place the
           // miniature somewhere unreachable
           var k = Math.min(AR_MINI_K_MAX, Math.max(AR_MINI_K_MIN, s.k));
-          var y = Math.min(AR_MINI_VIEW_MAX_Y, Math.max(AR_MINI_VIEW_MIN_Y, s.y));
+          var y = Math.min(AR_MINI_VIEW_MAX_Y, Math.max(arMiniMinViewY(k), s.y)); // v84-ar: the floor-exact bound, at the save's own scale
           var x = s.x, z = s.z;
           var r = Math.sqrt(x * x + z * z);
           if (r > AR_MINI_VIEW_MAX_R) { x *= AR_MINI_VIEW_MAX_R / r; z *= AR_MINI_VIEW_MAX_R / r; }
@@ -4740,6 +4789,9 @@
         arMiniSel = -1; arMiniSelT0 = 0; arMiniCountT0 = 0; arMiniPrevContact = -1;
         arMiniReturnT0 = 0;
         if (arMiniSelPlate) arMiniSelPlate.mesh.visible = false;
+        // v84-ar: the return hold's clock starts clean too
+        arMiniReturnProg = 0;
+        if (arReturnPlate) arReturnPlate.mesh.visible = false;
         if (arMiniGroup) arMiniGroup.visible = true;
         // v80-ar: the red columns leave the mini view
         if (arRedColGroup) arRedColGroup.visible = false;
@@ -4795,6 +4847,64 @@
         rig.rotation.set(0, arMiniYaw, 0);
         rig.scale.set(arMiniK, arMiniK, arMiniK);
       }
+      // v84-ar: the way BACK to the mini lab, read on
+      // tick's AR path. Both controllers' squeeze levels
+      // are read directly from the session's gamepads —
+      // the same buttons[1] level (vrTriggerDown) the
+      // mini pass reads — with no other consumer between
+      // the read and the timer: while both are down the
+      // hold accumulates, any release resets it, and at
+      // VR_PINCH_HOLD_MS the mini re-enters
+      // (arMiniEnter, the remembered placement). The
+      // clock plate by the centre of the view
+      // (arReturnPlate) shows the charge. Hand sources
+      // are skipped, exactly as in the mini pass — a
+      // pinch is not a squeeze. (Until v83 this hold was
+      // read inside updateVR's gamepad pass; on the
+      // Quest it never fired there, though the identical
+      // code fires in every headless run, direct and
+      // through the real tick loop — the v84 diagnostic
+      // measured the tick-driven hold firing at ~1.04 s.
+      // What differs on the device is only the live
+      // gamepad stream feeding that pass, so the read
+      // moved to the one AR path whose per-frame work
+      // the visitor can see working — the assertion that
+      // keeps the building and floor in their toggled
+      // state.)
+      function arReturnGestureTick() {
+        if (arMiniLive) {
+          arMiniReturnT0 = 0; arMiniReturnProg = 0;
+          if (arReturnPlate) arReturnPlate.mesh.visible = false;
+          return;
+        }
+        var dnL = false, dnR = false, seenL = false, seenR = false;
+        var session = renderer.xr.getSession();
+        if (session) {
+          for (var i = 0; i < session.inputSources.length; i++) {
+            var src = session.inputSources[i];
+            if (!src || src.hand || !src.gamepad) continue;
+            if (src.handedness === "left") { seenL = true; if (vrTriggerDown(src.gamepad)) dnL = true; }
+            else if (src.handedness === "right") { seenR = true; if (vrTriggerDown(src.gamepad)) dnR = true; }
+          }
+        }
+        var now = performance.now();
+        if (seenL && seenR && dnL && dnR) {
+          if (!arMiniReturnT0) { arMiniReturnT0 = now; arMiniReturnProg = 0; }
+          else {
+            arMiniReturnProg = (now - arMiniReturnT0) / VR_PINCH_HOLD_MS;
+            if (arMiniReturnProg >= 1) {
+              arMiniReturnT0 = 0; arMiniReturnProg = 0;
+              if (arReturnPlate) vrPlateDraw(arReturnPlate, null, null);
+              arMiniEnter();
+              return;
+            }
+          }
+          if (arReturnPlate) vrPlateDraw(arReturnPlate, "Mini", Math.max(0, Math.min(1, arMiniReturnProg)));
+        } else {
+          arMiniReturnT0 = 0; arMiniReturnProg = 0;
+          if (arReturnPlate && arReturnPlate.mesh.visible) vrPlateDraw(arReturnPlate, null, null);
+        }
+      }
       function arMiniTransport(i) {
         arMiniLive = false;
         arMiniTarget = -1;
@@ -4807,7 +4917,13 @@
         if (arMiniSelPlate) arMiniSelPlate.mesh.visible = false;
         if (arMiniGroup) arMiniGroup.visible = false;
         // v80-ar: full scale again — the red columns are back
-        if (arRedColGroup) arRedColGroup.visible = true;
+        // v84-ar: inside AR they follow the building
+        // toggle instead (arBldgShown — off unless the
+        // visitor asked for the building), the state tick
+        // asserts every frame; the session's end listener
+        // still restores them for the desktop, and this
+        // function never runs outside AR.
+        if (arRedColGroup) arRedColGroup.visible = arBldgShown;
         // v81-ar: full scale again — culling is back on, the
         // balls are blue, and the floor returns to the
         // full-scale AR state (the building toggle's word)
@@ -5100,7 +5216,8 @@
             var vy = midY + oy;
             var vz = midZ + (ox * sd + oz * cd);
             // keep the miniature in the visitor's reach
-            if (vy < AR_MINI_VIEW_MIN_Y) vy = AR_MINI_VIEW_MIN_Y;
+            var vyMin = arMiniMinViewY(arMiniK); // v84-ar: the floor-exact bound at this scale
+            if (vy < vyMin) vy = vyMin;
             if (vy > AR_MINI_VIEW_MAX_Y) vy = AR_MINI_VIEW_MAX_Y;
             var rr = Math.sqrt(vx * vx + vz * vz);
             if (rr > AR_MINI_VIEW_MAX_R) { vx *= AR_MINI_VIEW_MAX_R / rr; vz *= AR_MINI_VIEW_MAX_R / rr; }
@@ -5152,7 +5269,8 @@
               var dvx = arMiniDrag.vx + (arMiniGripL.x - arMiniDrag.gx);
               var dvy = arMiniDrag.vy + (arMiniGripL.y - arMiniDrag.gy);
               var dvz = arMiniDrag.vz + (arMiniGripL.z - arMiniDrag.gz);
-              if (dvy < AR_MINI_VIEW_MIN_Y) dvy = AR_MINI_VIEW_MIN_Y;
+              var dvyMin = arMiniMinViewY(arMiniK); // v84-ar: the floor-exact bound
+              if (dvy < dvyMin) dvy = dvyMin;
               if (dvy > AR_MINI_VIEW_MAX_Y) dvy = AR_MINI_VIEW_MAX_Y;
               var drr = Math.sqrt(dvx * dvx + dvz * dvz);
               if (drr > AR_MINI_VIEW_MAX_R) { dvx *= AR_MINI_VIEW_MAX_R / drr; dvz *= AR_MINI_VIEW_MAX_R / drr; }
@@ -5555,32 +5673,15 @@
         var btnShowPrev = vrBtnHoldStep(vrBtnHoldPrev, btnPrevDown, -1, btnNow);
         var btnShow = btnShowPrev || btnShowNext;
         if (btnShow) { vrBtnDestTxt = btnShow.txt; vrBtnDestProg = btnShow.prog; }
-        // v83-ar (Rodrigo, Dec 19, 2026 — his corrected
-        // word, approved live: "seguro os dois punhos
-        // juntos por um segundo"): the way BACK to the
-        // mini lab. In a full-scale AR session (the mini
-        // not up), holding BOTH squeezes together for a
-        // full second re-enters the mini, presented as on
-        // entry — arMiniEnter reads the remembered
-        // placement. A shorter two-squeeze press does
-        // nothing new: the squeezes keep their ordinary
-        // grab job below that second. The gate is the AR
-        // flag itself, so VR sessions never enter here;
-        // and updateVR never runs while the mini lab is
-        // up, so the mini's own two-grip manipulation is
-        // untouched. (vrSqueezeDown was re-earned from
-        // this frame's controller sources at the top of
-        // this pass — hand sources never set it, so a
-        // bare-hands visitor cannot trigger this.)
-        if (arSessionLive && !arMiniLive) {
-          if (vrSqueezeDown.left && vrSqueezeDown.right) {
-            if (!arMiniReturnT0) arMiniReturnT0 = btnNow;
-            else if (btnNow - arMiniReturnT0 >= VR_PINCH_HOLD_MS) {
-              arMiniReturnT0 = 0;
-              arMiniEnter();
-            }
-          } else arMiniReturnT0 = 0;
-        } else arMiniReturnT0 = 0;
+        // v84-ar: the return-to-mini hold no longer lives
+        // in this pass — it is read on tick's AR path now
+        // (arReturnGestureTick, called from tick's
+        // arSessionLive assertion), which reads both
+        // controllers' squeezes directly. (The v83 copy
+        // here never fired on the Quest, though the same
+        // code fires in every headless run; the squeezes
+        // keep their ordinary grab job in this pass,
+        // exactly as before.)
         // smooth turn: the right thumbstick rotates the rig
         // continuously — deflection sets the rate, up to ~1.9 rad/s
         // (about 110°/s) at full tilt — so turning feels like the
@@ -10965,13 +11066,36 @@
           // while the mini lab is up the floors follow the
           // lab's own set instead (item 3) and the shell
           // stays with the toggle, which cannot change in
-          // mini mode. The machines and the apron stay off
-          // for the whole session, as before.
+          // mini mode. The apron stays off for the whole
+          // session, as before. (v84-ar: the machines and
+          // the red columns follow the shell's rule now —
+          // the toggle's set at full scale, out in the
+          // mini; see the assertion itself.)
           if (arSessionLive) {
             if (shellGroup) shellGroup.visible = arBldgShown;
-            if (arMachineGroup) arMachineGroup.visible = false;
+            // v84-ar (Rodrigo, Dec 19, 2026 — his final
+            // word on it): ONE visibility set in AR. At
+            // full scale the visitor stands in the real
+            // room, so the shell, the red columns, the
+            // injection machines and the floor are all
+            // hidden until the building toggle
+            // (arBldgShown) shows them — together; in the
+            // mini lab the columns and the machines stay
+            // out, as they always have. (Until v83 the
+            // machines were forced off here for the whole
+            // session while the columns were not asserted
+            // here at all — and arMiniTransport re-showed
+            // them unconditionally, so after a transport
+            // the columns stood in the room while the
+            // machines could never come back: the
+            // inconsistency he caught on device.)
+            if (arMachineGroup) arMachineGroup.visible = arMiniLive ? false : arBldgShown;
+            if (arRedColGroup) arRedColGroup.visible = arMiniLive ? false : arBldgShown;
             for (var af = 0; af < arFloorMeshes.length; af++) arFloorMeshes[af].visible = arMiniLive ? (arLabFloorMeshes.indexOf(arFloorMeshes[af]) >= 0) : arBldgShown;
             apron.visible = false;
+            // v84-ar: the return-to-mini hold is read here
+            // (see arReturnGestureTick)
+            arReturnGestureTick();
           }
 
           if (renderer.xr.isPresenting) {

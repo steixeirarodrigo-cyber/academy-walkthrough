@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v79-ar</p>
+        <p class="alt" id="buildTag">Version: v80-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -3749,6 +3749,7 @@
       var orbit = null;
       var shellGroup = null; // building shell meshes, hidden in Overview
       var arMachineGroup = null; // v77-ar: the factory's injection machines, hidden in AR
+      var arRedColGroup = null; // v80-ar: the model's red structural columns that stand in the world (not the shell) — hidden only while the AR mini lab is up (see finishBuild / arMiniEnter)
       var arFloorMeshes = []; // v77-ar: the lab floor mesh(es), hidden in AR
       var arSessionLive = false; // v78-ar: true while an AR session runs — the building stays off (see enterAR / tick)
       var arMiniLive = false; // v79-ar: true while the AR session shows the mini lab (see the v79-ar section below)
@@ -4214,7 +4215,12 @@
             // v79-ar: out of the mini lab, whatever state the
             // session ended in — no markers, 1:1 scale
             arMiniLive = false;
+            arMiniTarget = -1;
+            arMiniT0 = 0;
+            arMiniManip = null;
             if (arMiniGroup) arMiniGroup.visible = false;
+            // v80-ar: the red columns are back with the building
+            if (arRedColGroup) arRedColGroup.visible = true;
             rig.scale.set(1, 1, 1);
             rig.position.set(0, 0, 0);
             rig.rotation.set(0, 0, 0);
@@ -4260,14 +4266,15 @@
       }
       checkArSupport();
 
-      /* ================= AR mini lab — v79-ar =================
+      /* ================= AR mini lab — v80-ar =================
          Rodrigo (Dec 19, 2026): "Começa de cima. A pessoa
          pode andar ao redor do mini lab e escolher para onde
          se transportar." An AR session opens on the mini
          lab: the whole lab as a tabletop miniature in the
-         real room, and a pinch on a viewpoint's marker pin
-         transports the visitor into the full-scale lab at
-         that viewpoint. The mechanism is the rig's scale:
+         real room, and choosing a viewpoint's ball with the
+         controllers transports the visitor into the
+         full-scale lab at that viewpoint. The mechanism is
+         the rig's scale:
          at AR_MINI_K = 30 the lab block (78.65 m wide) reads
          2.62 m across, and everything under the rig — the
          camera, the controller grips, the rebuilt hands —
@@ -4283,24 +4290,32 @@
          floor stay hidden — they are no part of the mini
          lab either — and the drawn hands stay visible.
 
-         The pins: one sphere per viewpoint, floating at
-         world y 9 — at 1:30 that is 0.30 m over the mini
-         lab's floor, above its viewpoint. A pinch whose
-         point (the thumb-tip / index-tip midpoint, from
-         the hand pass's own joints) sits on a pin, held
-         for the pinch's own VR_PINCH_HOLD_MS, transports:
-         arMiniTransport returns the rig to 1:1 and calls
-         the existing goToViewpoint — the same placement
-         enterAR used for the Lobby spawn in v75-ar. The
-         targeted pin grows with the hold's progress.
+         The balls: one sphere per viewpoint, RESTING on
+         its viewpoint's floor footprint decal (world centre
+         y 1.5 = its radius, so it sits on the mini floor —
+         v80-ar; v79 floated them at world y 9). v80-ar
+         (Rodrigo, Dec 19, 2026): "Não consegui pinçar as
+         bolas" — the mini lab is a controller instrument
+         now. Touching a ball with a controller while
+         holding that controller's squeeze (the grab's own
+         button) runs the pinch's own VR_PINCH_HOLD_MS
+         clock on the shared destination plate, and at the
+         full second arMiniTransport returns the rig to
+         1:1 and calls the existing goToViewpoint — the
+         same placement enterAR used for the Lobby spawn
+         in v75-ar. The targeted ball grows with the
+         hold's progress. Holding BOTH squeezes together
+         instead manipulates the miniature itself (see
+         updateArMini); a pinch selects nothing here.
          While the mini lab is up, the hand pass's three
          world effects are gated off (the !arMiniLive
          conditions in updateVRRealHands: the pinch's own
          next/previous jump, the fist grab, the fist
-         world-pull) and tick() runs the hand pass +
-         updateArMini instead of updateVR, so no stick
-         glide or A/B hold can move the rig either — a
-         pinch here chooses a destination, nothing else.
+         world-pull) and tick() runs updateArMini + the
+         hand pass instead of updateVR, so no stick glide
+         or A/B hold can move the rig either — the
+         controllers choose a destination here, or
+         rearrange the miniature; nothing else moves it.
          There is deliberately NO path back to the mini
          lab in this build: Rodrigo specified the entry
          and the transport, nothing more. */
@@ -4308,12 +4323,34 @@
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
       var AR_MINI_CENTRE = { x: -26.81, z: -3.90 }; // the Overview's lab centre
+      // v80-ar: the manipulation limits (chosen for this
+      // build, flagged in the report): the scale stays in
+      // [10, 90] — the lab reads 7.9 m .. 0.87 m wide — the
+      // centre's height in [0.25, 2.2] m, and its horizontal
+      // distance from the visitor in [0.5, 4.5] m, so the
+      // miniature can be enlarged and carried around the
+      // room but never lost or shrunk to nothing
+      var AR_MINI_K_MIN = 10, AR_MINI_K_MAX = 90;
+      var AR_MINI_VIEW_MIN_Y = 0.25, AR_MINI_VIEW_MAX_Y = 2.2;
+      var AR_MINI_VIEW_MIN_R = 0.5, AR_MINI_VIEW_MAX_R = 4.5;
       var arMiniGroup = null;
       var arMiniMarkers = [];
       var arMiniTarget = -1;
       var arMiniT0 = 0;
       var arMiniV = new THREE.Vector3();
       var arMiniW = new THREE.Vector3();
+      // v80-ar: the manipulable presentation state —
+      // arMiniEnter seeds it from the constants above (the
+      // v79 fixed placement), the two-grip manipulation
+      // rewrites it, arMiniApply pushes it onto the rig.
+      // arMiniView is the lab centre's position in the
+      // reference frame (where the visitor sees it).
+      var arMiniYaw = 0;
+      var arMiniK = AR_MINI_K;
+      var arMiniView = new THREE.Vector3(0, AR_MINI_TABLE, -AR_MINI_DIST);
+      var arMiniManip = null; // the two-grip snapshot, while both squeezes are held
+      var arMiniSq = { left: false, right: false }; // this frame's squeeze levels, read by the mini pass itself
+      var arMiniGripL = new THREE.Vector3(), arMiniGripR = new THREE.Vector3();
       (function buildArMiniMarkers() {
         arMiniGroup = new THREE.Group();
         arMiniGroup.visible = false;
@@ -4322,7 +4359,13 @@
             new THREE.SphereGeometry(1.5, 20, 14),
             new THREE.MeshStandardMaterial({ color: 0x2f7fd0, emissive: 0x1c4e80, roughness: 0.4, metalness: 0.0 })
           );
-          pin.position.set(VIEWPOINTS[i].x, 9, VIEWPOINTS[i].z);
+          // v80-ar: the ball RESTS on its viewpoint's floor
+          // footprint decal (the decal lies at world y 0.02
+          // at this same x/z — see buildViewpointMarkers):
+          // centre = the sphere's radius, so the ball sits
+          // on the mini floor and the view from above is
+          // clean — v79 floated it at y 9
+          pin.position.set(VIEWPOINTS[i].x, 1.5, VIEWPOINTS[i].z);
           arMiniGroup.add(pin);
           arMiniMarkers.push(pin);
         }
@@ -4332,30 +4375,49 @@
         arMiniLive = true;
         arMiniTarget = -1;
         arMiniT0 = 0;
+        arMiniManip = null;
         if (arMiniGroup) arMiniGroup.visible = true;
-        var yaw = SPAWN.yaw;
-        // place the rig so the lab centre lands
-        // AR_MINI_DIST ahead of the session start with its
-        // floor at table height: the view of a world point
-        // P is R^-1 (P - T) / K, so solve for T with the
-        // centre's view = (0, AR_MINI_TABLE, -AR_MINI_DIST)
-        // — the same R(yaw) form applyViewpoint uses on
-        // the head offset, scaled by K.
-        var cs = Math.cos(yaw), sn = Math.sin(yaw);
-        var lx = 0, lz = -AR_MINI_DIST * AR_MINI_K;
+        // v80-ar: the red columns leave the mini view
+        if (arRedColGroup) arRedColGroup.visible = false;
+        // v80-ar: seed the manipulable presentation state —
+        // the v79 fixed placement (the lab centre
+        // AR_MINI_DIST ahead of the session start, its
+        // floor at table height, turned with the Lobby
+        // spawn's facing) is simply where every
+        // manipulation starts from
+        arMiniYaw = SPAWN.yaw;
+        arMiniK = AR_MINI_K;
+        arMiniView.set(0, AR_MINI_TABLE, -AR_MINI_DIST);
+        arMiniApply();
+      }
+      // v80-ar: push the presentation state (yaw, scale,
+      // centre view position) onto the rig. The view of a
+      // world point P is R(yaw)^-1 (P - T) / K, so solve
+      // for T with the centre's view = arMiniView:
+      // T = C - K * R(yaw) * V — the same R(yaw) form
+      // applyViewpoint uses on the head offset, scaled by
+      // K, and the same solve v79's enter ran once. The
+      // rotation is written about the vertical axis ONLY:
+      // the lab never tilts, its floor always faces down.
+      function arMiniApply() {
+        var cs = Math.cos(arMiniYaw), sn = Math.sin(arMiniYaw);
+        var lx = arMiniView.x * arMiniK, lz = arMiniView.z * arMiniK;
         rig.position.set(
           AR_MINI_CENTRE.x - (lx * cs + lz * sn),
-          -AR_MINI_TABLE * AR_MINI_K,
+          -arMiniView.y * arMiniK,
           AR_MINI_CENTRE.z - (-lx * sn + lz * cs)
         );
-        rig.rotation.set(0, yaw, 0);
-        rig.scale.set(AR_MINI_K, AR_MINI_K, AR_MINI_K);
+        rig.rotation.set(0, arMiniYaw, 0);
+        rig.scale.set(arMiniK, arMiniK, arMiniK);
       }
       function arMiniTransport(i) {
         arMiniLive = false;
         arMiniTarget = -1;
         arMiniT0 = 0;
+        arMiniManip = null;
         if (arMiniGroup) arMiniGroup.visible = false;
+        // v80-ar: full scale again — the red columns are back
+        if (arRedColGroup) arRedColGroup.visible = true;
         // back to 1:1 BEFORE the placement call, so its
         // head-offset compensation reads the world as usual
         rig.scale.set(1, 1, 1);
@@ -4363,35 +4425,183 @@
         rig.rotation.set(0, 0, 0);
         goToViewpoint(i, true);
       }
+      // v80-ar: one controller's position in the reference
+      // frame (where the visitor sees it — the frame the
+      // camera lives in): the grip's world position with
+      // the rig divided back out, the conversion the v79
+      // pinch pass applied to the pins. It is INVARIANT
+      // under the rig's own motion (the rig cancels out of
+      // its own inverse), which is what lets the
+      // manipulation below move the rig without the hands
+      // feeding back into it.
+      function arMiniGripRef(entry, out) {
+        entry.grip.getWorldPosition(out);
+        return rig.worldToLocal(out);
+      }
+      function arMiniWrapPi(a) {
+        while (a > Math.PI) a -= Math.PI * 2;
+        while (a < -Math.PI) a += Math.PI * 2;
+        return a;
+      }
+      // v80-ar (Rodrigo, Dec 19, 2026): the mini lab is a
+      // CONTROLLER instrument now. This pass runs instead
+      // of updateVR while the mini lab is up:
+      //  - BOTH squeezes held together: the two-grip
+      //    manipulation (Gravity Sketch style) — the hands
+      //    apart/together zoom the miniature, the pair's
+      //    turn yaws it around the vertical axis ONLY, the
+      //    pair's midpoint carries it. Releasing either
+      //    squeeze ends it.
+      //  - ONE squeeze held with that controller TOUCHING
+      //    a viewpoint ball: the selection — the contact
+      //    test is the grab-by-contact of the full-scale
+      //    lab (the grip's point against the part, here
+      //    the ball), the squeeze is the grab's own button
+      //    (buttons[1], vrTriggerDown), and the hold runs
+      //    the pinch's own VR_PINCH_HOLD_MS clock on the
+      //    shared destination plate (vrBtnDestTxt /
+      //    vrBtnDestProg — the same feed updateVR's B/A
+      //    holds use, drawn by the hand pass after this
+      //    pass in tick) before arMiniTransport fires. A
+      //    touch or squeeze released early transports
+      //    nothing.
+      // The v79 pinch selection is gone: no hand joint is
+      // read here, and a pinch in mini mode selects
+      // nothing. While the manipulation runs, the
+      // selection cannot fire.
       function updateArMini() {
         if (!arMiniLive) return;
         var now = performance.now();
-        var target = -1, best = 0.18; // metres, in view space
-        for (var i = 0; i < vrRealHands.length; i++) {
-          var en = vrRealHands[i];
-          if (!en.tracked || !en.pinching || en.fist) continue;
-          var tt = vrHandJoint(en, "thumb-tip"), it2 = vrHandJoint(en, "index-finger-tip");
-          if (!tt || !it2) continue;
-          // the pinch point, in the reference frame the
-          // hand pass's joints already live in (= rig-local,
-          // the same frame camera.position lives in)
-          arMiniV.copy(tt.position).add(it2.position).multiplyScalar(0.5);
-          for (var m = 0; m < arMiniMarkers.length; m++) {
-            arMiniMarkers[m].getWorldPosition(arMiniW);
-            rig.worldToLocal(arMiniW);
-            var d = arMiniW.distanceTo(arMiniV);
-            if (d <= best) { best = d; target = m; }
+        if (arRedColGroup) arRedColGroup.visible = false;
+        // one consistent rig matrix for this pass's
+        // world <-> reference conversions
+        rig.updateMatrixWorld(true);
+        // this frame's plate feed starts empty; the
+        // selection below earns it back while it counts
+        vrBtnDestTxt = null;
+        vrBtnDestProg = null;
+        // this frame's controller state, read from the
+        // session's sources the way updateVR reads them —
+        // updateVR does not run in mini mode, so the mini
+        // pass earns the squeeze levels itself (and writes
+        // the shared vrSqueezeDown levels, so nothing that
+        // reads them keeps a stale "down" from before the
+        // mini lab opened). Hand sources are skipped: a
+        // pinch is not a squeeze, and selects nothing here.
+        var grips = { left: null, right: null };
+        arMiniSq.left = false; arMiniSq.right = false;
+        vrSqueezeDown.left = false; vrSqueezeDown.right = false;
+        var session = renderer.xr.getSession();
+        if (session) {
+          for (var i = 0; i < session.inputSources.length; i++) {
+            var src = session.inputSources[i];
+            if (!src || src.hand || !src.gamepad) continue;
+            var hand = src.handedness;
+            if (hand !== "left" && hand !== "right") continue;
+            if (vrTriggerDown(src.gamepad)) {
+              arMiniSq[hand] = true;
+              vrSqueezeDown[hand] = true;
+            }
           }
         }
-        if (target !== arMiniTarget) { arMiniTarget = target; arMiniT0 = target >= 0 ? now : 0; }
-        var prog = 0;
-        if (arMiniTarget >= 0 && arMiniT0) {
-          prog = (now - arMiniT0) / VR_PINCH_HOLD_MS;
-          if (prog >= 1) { arMiniTransport(arMiniTarget); return; }
+        for (var e = 0; e < vrHands.length; e++) {
+          var en2 = vrHands[e];
+          if (en2.grip && (en2.handedness === "left" || en2.handedness === "right")) grips[en2.handedness] = en2;
         }
-        for (var m2 = 0; m2 < arMiniMarkers.length; m2++) {
-          var s = m2 === arMiniTarget ? 1 + 0.7 * Math.max(0, Math.min(1, prog)) : 1;
-          arMiniMarkers[m2].scale.set(s, s, s);
+        var both = arMiniSq.left && arMiniSq.right && grips.left && grips.right;
+        if (both) {
+          // ---- the two-grip manipulation ----
+          arMiniGripRef(grips.left, arMiniGripL);
+          arMiniGripRef(grips.right, arMiniGripR);
+          var midX = (arMiniGripL.x + arMiniGripR.x) / 2;
+          var midY = (arMiniGripL.y + arMiniGripR.y) / 2;
+          var midZ = (arMiniGripL.z + arMiniGripR.z) / 2;
+          var pdx = arMiniGripR.x - arMiniGripL.x, pdy = arMiniGripR.y - arMiniGripL.y, pdz = arMiniGripR.z - arMiniGripL.z;
+          var dist = Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz);
+          var ang = Math.atan2(pdz, pdx);
+          if (!arMiniManip) {
+            // the grab: snapshot the pair and the state —
+            // nothing moves on the grab frame itself
+            arMiniManip = {
+              midX: midX, midY: midY, midZ: midZ, dist: dist, ang: ang,
+              yaw: arMiniYaw, k: arMiniK,
+              vx: arMiniView.x, vy: arMiniView.y, vz: arMiniView.z
+            };
+          } else if (arMiniManip.dist > 0.05 && dist > 0.05) {
+            var M = arMiniManip;
+            var ratio = dist / M.dist;
+            var dAng = arMiniWrapPi(ang - M.ang);
+            // zoom: hands apart -> the lab grows (K falls)
+            var k = M.k / ratio;
+            if (k < AR_MINI_K_MIN) k = AR_MINI_K_MIN;
+            if (k > AR_MINI_K_MAX) k = AR_MINI_K_MAX;
+            arMiniK = k;
+            // yaw only: the pair's turn, the same amount,
+            // around the vertical axis — never a tilt
+            arMiniYaw = M.yaw + dAng;
+            // the centre follows the pair around its
+            // midpoint: rotated by the pair's turn and
+            // scaled by the pair's spread, so the lab
+            // point under the midpoint stays under the
+            // midpoint while the pair carries it
+            var cd = Math.cos(dAng), sd = Math.sin(dAng);
+            var ox = (M.vx - M.midX) * ratio, oy = (M.vy - M.midY) * ratio, oz = (M.vz - M.midZ) * ratio;
+            var vx = midX + (ox * cd - oz * sd);
+            var vy = midY + oy;
+            var vz = midZ + (ox * sd + oz * cd);
+            // keep the miniature in the visitor's reach
+            if (vy < AR_MINI_VIEW_MIN_Y) vy = AR_MINI_VIEW_MIN_Y;
+            if (vy > AR_MINI_VIEW_MAX_Y) vy = AR_MINI_VIEW_MAX_Y;
+            var rr = Math.sqrt(vx * vx + vz * vz);
+            if (rr > AR_MINI_VIEW_MAX_R) { vx *= AR_MINI_VIEW_MAX_R / rr; vz *= AR_MINI_VIEW_MAX_R / rr; }
+            else if (rr > 0.0001 && rr < AR_MINI_VIEW_MIN_R) { vx *= AR_MINI_VIEW_MIN_R / rr; vz *= AR_MINI_VIEW_MIN_R / rr; }
+            arMiniView.set(vx, vy, vz);
+            arMiniApply();
+          }
+          // selection never fires while manipulating
+          arMiniTarget = -1;
+          arMiniT0 = 0;
+        } else {
+          arMiniManip = null;
+          // ---- the selection: touch + squeeze + clock ----
+          var target = -1, targetProg = 0;
+          var sides = ["left", "right"];
+          for (var s2 = 0; s2 < sides.length; s2++) {
+            var side = sides[s2];
+            if (!arMiniSq[side] || !grips[side]) continue;
+            arMiniGripRef(grips[side], arMiniV);
+            // the ball's apparent radius at this scale,
+            // plus a small touch tolerance — the same
+            // contact idea as the controller grab's reach
+            var touchR = 1.5 / arMiniK + 0.07;
+            for (var m = 0; m < arMiniMarkers.length; m++) {
+              arMiniMarkers[m].getWorldPosition(arMiniW);
+              rig.worldToLocal(arMiniW);
+              if (arMiniW.distanceTo(arMiniV) <= touchR) { target = m; break; }
+            }
+            if (target >= 0) break;
+          }
+          if (target !== arMiniTarget) { arMiniTarget = target; arMiniT0 = target >= 0 ? now : 0; }
+          if (arMiniTarget >= 0 && arMiniT0) {
+            targetProg = (now - arMiniT0) / VR_PINCH_HOLD_MS;
+            if (targetProg >= 1) {
+              var doneIdx = arMiniTarget;
+              // the fire frame shows the name with the
+              // clock complete, exactly as the pinch's and
+              // the buttons' fire frames do — the hand
+              // pass renders the plate after this pass
+              vrBtnDestTxt = VIEWPOINTS[doneIdx].name;
+              vrBtnDestProg = 1;
+              arMiniTransport(doneIdx);
+              return;
+            }
+            vrBtnDestTxt = VIEWPOINTS[arMiniTarget].name;
+            vrBtnDestProg = targetProg;
+          }
+          for (var m3 = 0; m3 < arMiniMarkers.length; m3++) {
+            var s3 = m3 === arMiniTarget ? 1 + 0.7 * Math.max(0, Math.min(1, targetProg)) : 1;
+            arMiniMarkers[m3].scale.set(s3, s3, s3);
+          }
         }
       }
 
@@ -9195,6 +9405,35 @@
                 // machines, five per row, in the warehouse south
                 // of the lab — machine parts and nothing else.
                 arMachineGroup = new THREE.Group();
+                // v80-ar: the model's red structural columns
+                // (Standard_E83030) that the shell split below
+                // leaves in the world get their own group the
+                // same way — Rodrigo asked them out of the AR
+                // mini lab ("remova as colunas vermelhas"),
+                // where their 9.7 m height pokes 0.32 m sticks
+                // up through the miniature. The group is
+                // visible everywhere else (VR, Overview,
+                // full-scale AR — all exactly as before);
+                // only the mini presentation hides it
+                // (arMiniEnter / updateArMini / arMiniTransport).
+                arRedColGroup = new THREE.Group();
+                // the six world-side columns, measured on the
+                // built scene (the same grid's shell-side
+                // columns are the shell's business and are
+                // already hidden in AR): two rows of three,
+                // south of the lab
+                var RED_COL_SPOTS = [
+                  { x: -40.0, z: 8.7 }, { x: -20.9, z: 8.7 }, { x: -2.0, z: 8.7 },
+                  { x: -40.0, z: 32.3 }, { x: -20.9, z: 32.3 }, { x: -2.0, z: 32.3 }
+                ];
+                function triInRedCol(pos, t) {
+                  var rcx = (pos[t * 9] + pos[t * 9 + 3] + pos[t * 9 + 6]) / 3;
+                  var rcz = (pos[t * 9 + 2] + pos[t * 9 + 5] + pos[t * 9 + 8]) / 3;
+                  for (var rs = 0; rs < RED_COL_SPOTS.length; rs++) {
+                    if (Math.abs(rcx - RED_COL_SPOTS[rs].x) <= 0.7 && Math.abs(rcz - RED_COL_SPOTS[rs].z) <= 0.7) return true;
+                  }
+                  return false;
+                }
                 var INJ_ROW_A = { minX: -46.2, maxX: 4.7, minY: -0.1, maxY: 2.7, minZ: 23.4, maxZ: 30.4 };
                 var INJ_ROW_B = { minX: -46.2, maxX: 4.7, minY: -0.1, maxY: 2.7, minZ: 37.6, maxZ: 44.6 };
                 var matsByName = {};
@@ -9244,6 +9483,7 @@
                   // own group (hidden in Overview), the lab into the world
                   var inP = [], inN = [], inU = [], shP = [], shN = [], shU = [];
                   var mcP = [], mcN = [], mcU = [];
+                  var rcP = [], rcN = [], rcU = []; // v80-ar: the red columns' triangles (see the divert below)
                   var tvLP = [], tvLN = [], tvLU = [], tvSP = [], tvSN = [], tvSU = [];
                   var triCount = g.pos.length / 9;
                   for (var t = 0; t < triCount; t++) {
@@ -9526,6 +9766,19 @@
                       for (var a6 = 0; a6 < 6; a6++) mcU.push(g.uv[t * 6 + a6]);
                       continue;
                     }
+                    // v80-ar: the red columns leave the world
+                    // split for arRedColGroup (see above) —
+                    // only this bucket, only the triangles the
+                    // shell split would have left in the world,
+                    // only at the six measured column spots.
+                    // The collider pass below reads g.pos
+                    // directly and is unaffected, exactly as
+                    // for the machines.
+                    if (name === "Standard_E83030" && !parsed.shell[g.tri[t]] && triInRedCol(g.pos, t)) {
+                      for (var a9 = 0; a9 < 9; a9++) { rcP.push(g.pos[t * 9 + a9]); rcN.push(g.nor[t * 9 + a9]); }
+                      for (var a6 = 0; a6 < 6; a6++) rcU.push(g.uv[t * 6 + a6]);
+                      continue;
+                    }
                     var toShell = !!parsed.shell[g.tri[t]];
                     var dP = toShell ? shP : inP, dN = toShell ? shN : inN, dU = toShell ? shU : inU;
                     for (var a9 = 0; a9 < 9; a9++) { dP.push(g.pos[t * 9 + a9]); dN.push(g.nor[t * 9 + a9]); }
@@ -9547,6 +9800,7 @@
                   var worldMesh = addMesh(inP, inN, inU, worldGroup);
                   addMesh(shP, shN, shU, shellGroup);
                   addMesh(mcP, mcN, mcU, arMachineGroup);
+                  addMesh(rcP, rcN, rcU, arRedColGroup); // v80-ar
                   // v77-ar: keep a handle on the floor mesh —
                   // the Flat_ bucket carrying the floor finish
                   // texture (the same test the colour deepening
@@ -9648,6 +9902,7 @@
                 scene.add(worldGroup);
                 scene.add(shellGroup);
                 scene.add(arMachineGroup);
+                scene.add(arRedColGroup); // v80-ar
                 // v78-ar: the floor is more than the one ground
                 // plane v77-ar collected by texture — the model
                 // also carries floor-level surfaces in other
@@ -9992,15 +10247,23 @@
 
           if (renderer.xr.isPresenting) {
             // v79-ar: in the AR mini lab the visitor walks
-            // physically and pinches a marker to travel — the
-            // VR locomotion/button pass does not run; the hand
-            // pass (hand rendering + pinch state) and the mini
-            // pass run instead. arMiniLive is only ever set
-            // inside an AR session, so VR frames take the same
-            // updateVR path as always.
+            // physically around the miniature — the VR
+            // locomotion/button pass does not run there.
+            // v80-ar: the mini pass runs FIRST — it works
+            // the miniature with the controllers and feeds
+            // the destination plate (vrBtnDestTxt /
+            // vrBtnDestProg) that the hand pass renders
+            // below it, so the selection clock shows the
+            // same frame it counts, exactly as the B/A
+            // holds' clock does inside updateVR. The hand
+            // pass then renders the drawn hands, its world
+            // effects still gated off while the mini lab is
+            // up. arMiniLive is only ever set inside an AR
+            // session, so VR frames take the same updateVR
+            // path as always.
             if (arMiniLive) {
-              updateVRRealHands(performance.now());
               updateArMini();
+              updateVRRealHands(performance.now());
             } else {
               updateVR(dt);
             }

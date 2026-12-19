@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v80-ar</p>
+        <p class="alt" id="buildTag">Version: v81-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -3751,7 +3751,10 @@
       var arMachineGroup = null; // v77-ar: the factory's injection machines, hidden in AR
       var arRedColGroup = null; // v80-ar: the model's red structural columns that stand in the world (not the shell) — hidden only while the AR mini lab is up (see finishBuild / arMiniEnter)
       var arFloorMeshes = []; // v77-ar: the lab floor mesh(es), hidden in AR
+      var arLabFloorMeshes = []; // v81-ar: the floor meshes that lie under the lab itself — the only floor the AR mini lab shows (see finishBuild)
       var arSessionLive = false; // v78-ar: true while an AR session runs — the building stays off (see enterAR / tick)
+      var arBldgShown = false; // v81-ar: full-scale AR only — the visitor's building+floor toggle (left stick click, see updateVR); AR always opens with both hidden
+      var arBldgClickPrev = false; // v81-ar: the left stick click's previous level, for edge detection like the right stick's own toggle
       var arMiniLive = false; // v79-ar: true while the AR session shows the mini lab (see the v79-ar section below)
 
       var bldgTag = document.getElementById("bldgTag");
@@ -3773,7 +3776,11 @@
         // v78-ar: while an AR session runs the shell stays off
         // whatever the mode machinery says (outside AR the
         // flag is false and this line is exactly as before)
-        if (shellGroup) shellGroup.visible = m !== "orbit" && !arSessionLive;
+        // v81-ar: while an AR session runs the shell follows
+        // the visitor's building toggle (arBldgShown) instead
+        // of a flat off — outside AR the flag is false and
+        // this line is exactly as before
+        if (shellGroup) shellGroup.visible = m !== "orbit" && (!arSessionLive || arBldgShown);
         bldgTag.textContent = m === "orbit" ? "Building: hidden" : "Building: shown";
         if (orbit) orbit.enabled = m === "orbit";
       }
@@ -4189,6 +4196,11 @@
           var savedApronVisible = apron.visible;
           apron.visible = false;
           arSessionLive = true;
+          // v81-ar: every AR session opens with the building
+          // and the floor hidden; the left stick click (see
+          // updateVR) is what shows them
+          arBldgShown = false;
+          arBldgClickPrev = false;
           // v79-ar: the session opens on the mini lab (see
           // arMiniEnter below) — the rig is scaled and placed
           // so the whole lab stands as a miniature in the
@@ -4221,6 +4233,9 @@
             if (arMiniGroup) arMiniGroup.visible = false;
             // v80-ar: the red columns are back with the building
             if (arRedColGroup) arRedColGroup.visible = true;
+            // v81-ar: culling back on if the session ends
+            // with the mini lab still up
+            arMiniCullRestore();
             rig.scale.set(1, 1, 1);
             rig.position.set(0, 0, 0);
             rig.rotation.set(0, 0, 0);
@@ -4266,7 +4281,7 @@
       }
       checkArSupport();
 
-      /* ================= AR mini lab — v80-ar =================
+      /* ================= AR mini lab — v81-ar =================
          Rodrigo (Dec 19, 2026): "Começa de cima. A pessoa
          pode andar ao redor do mini lab e escolher para onde
          se transportar." An AR session opens on the mini
@@ -4318,7 +4333,21 @@
          rearrange the miniature; nothing else moves it.
          There is deliberately NO path back to the mini
          lab in this build: Rodrigo specified the entry
-         and the transport, nothing more. */
+         and the transport, nothing more.
+         v81-ar (Rodrigo, Dec 19, 2026, after his Quest
+         test of v80-ar: "Ficou muito bom"): the balls are
+         30% of their v80 size (radius 0.45) with the touch
+         halo kept at the old size, and a ball a controller
+         touches turns red until the touch ends; in the
+         mini lab the only floor is the lab's own
+         (arLabFloorMeshes) and frustum culling is off for
+         the whole scene, so nothing vanishes at an angle;
+         the placement (centre, yaw, scale) is remembered
+         in localStorage between visits and restored on
+         entry when a valid save exists. In FULL-SCALE AR
+         (never here), the left stick click toggles the
+         building and the floor on and off together — see
+         arBldgShown in updateVR and tick. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -4356,7 +4385,7 @@
         arMiniGroup.visible = false;
         for (var i = 0; i < VIEWPOINTS.length; i++) {
           var pin = new THREE.Mesh(
-            new THREE.SphereGeometry(1.5, 20, 14),
+            new THREE.SphereGeometry(0.45, 20, 14), // v81-ar: 30% of the v80 ball (Rodrigo: "As bolas estão muito grandes. Deixe elas 30% do tamanho")
             new THREE.MeshStandardMaterial({ color: 0x2f7fd0, emissive: 0x1c4e80, roughness: 0.4, metalness: 0.0 })
           );
           // v80-ar: the ball RESTS on its viewpoint's floor
@@ -4365,12 +4394,103 @@
           // centre = the sphere's radius, so the ball sits
           // on the mini floor and the view from above is
           // clean — v79 floated it at y 9
-          pin.position.set(VIEWPOINTS[i].x, 1.5, VIEWPOINTS[i].z);
+          // v81-ar: the radius is 0.45 now (30% — see the
+          // geometry above), so the centre is 0.45
+          pin.position.set(VIEWPOINTS[i].x, 0.45, VIEWPOINTS[i].z);
           arMiniGroup.add(pin);
           arMiniMarkers.push(pin);
         }
         scene.add(arMiniGroup);
       })();
+      // v81-ar: the mini lab remembers its placement
+      // between visits (Rodrigo, approved Dec 19, 2026).
+      // The saved state is the presentation state itself —
+      // the centre's position in the reference frame
+      // (arMiniView), the yaw and the scale — held in
+      // localStorage under one key. The reference frame is
+      // the session's local-floor origin, which the Quest
+      // anchors to the room's guardian/floor, so the memory
+      // holds in the same room; if the guardian is redrawn
+      // the remembered spot can shift with it, and the
+      // two-grip manipulation re-saves a corrected
+      // placement. Every access is wrapped: a browser that
+      // refuses storage (or a corrupt value) simply falls
+      // back to the default spawn, never an error.
+      var AR_MINI_STORE_KEY = "academyWalkthrough.arMiniState.v1";
+      function arMiniSaveState() {
+        try {
+          localStorage.setItem(AR_MINI_STORE_KEY, JSON.stringify({
+            x: arMiniView.x, y: arMiniView.y, z: arMiniView.z,
+            yaw: arMiniYaw, k: arMiniK
+          }));
+        } catch (e) { /* storage refused — the default spawn serves */ }
+      }
+      function arMiniLoadState() {
+        try {
+          var raw = localStorage.getItem(AR_MINI_STORE_KEY);
+          if (!raw) return null;
+          var s = JSON.parse(raw);
+          if (!s) return null;
+          var nums = [s.x, s.y, s.z, s.yaw, s.k];
+          for (var n = 0; n < nums.length; n++) {
+            if (typeof nums[n] !== "number" || !isFinite(nums[n])) return null;
+          }
+          // a valid save is still clamped into the
+          // manipulation's own limits before use, so a
+          // stale or hand-edited value can never place the
+          // miniature somewhere unreachable
+          var k = Math.min(AR_MINI_K_MAX, Math.max(AR_MINI_K_MIN, s.k));
+          var y = Math.min(AR_MINI_VIEW_MAX_Y, Math.max(AR_MINI_VIEW_MIN_Y, s.y));
+          var x = s.x, z = s.z;
+          var r = Math.sqrt(x * x + z * z);
+          if (r > AR_MINI_VIEW_MAX_R) { x *= AR_MINI_VIEW_MAX_R / r; z *= AR_MINI_VIEW_MAX_R / r; }
+          else if (r > 0.0001 && r < AR_MINI_VIEW_MIN_R) { x *= AR_MINI_VIEW_MIN_R / r; z *= AR_MINI_VIEW_MIN_R / r; }
+          return { x: x, y: y, z: z, yaw: s.yaw, k: k };
+        } catch (e) { return null; }
+      }
+      // v81-ar: while the mini lab is up, frustum culling
+      // is OFF for the whole scene (see the header note):
+      // the objects that had it on are remembered here and
+      // switched back on by arMiniCullRestore, exactly.
+      // The list ACCUMULATES (never resets while non-
+      // empty): entering the mini lab twice without a
+      // restore in between — or a piece born on the belt
+      // mid-visit, which arrives with culling on — can
+      // then never lose an object from the restore set.
+      // updateArMini re-runs this every frame for the
+      // same reason.
+      var arMiniCullSaved = [];
+      function arMiniCullOff() {
+        scene.traverse(function (o) {
+          if ((o.isMesh || o.isLine || o.isPoints || o.isSprite) && o.frustumCulled) {
+            o.frustumCulled = false;
+            if (arMiniCullSaved.indexOf(o) < 0) arMiniCullSaved.push(o);
+          }
+        });
+      }
+      function arMiniCullRestore() {
+        for (var c = 0; c < arMiniCullSaved.length; c++) arMiniCullSaved[c].frustumCulled = true;
+        arMiniCullSaved = [];
+      }
+      // v81-ar: the balls' paint — the standard blue, or
+      // red on the one ball a controller is touching (the
+      // contact index, or -1 for none)
+      var AR_MINI_BALL_RGB = 0x2f7fd0, AR_MINI_BALL_EMISSIVE = 0x1c4e80;
+      var AR_MINI_BALL_TOUCH_RGB = 0xe03030, AR_MINI_BALL_TOUCH_EMISSIVE = 0x7a0f0f;
+      function arMiniPaintBalls(contactIdx) {
+        for (var pb = 0; pb < arMiniMarkers.length; pb++) {
+          var pm = arMiniMarkers[pb].material;
+          if (pb === contactIdx) { pm.color.setHex(AR_MINI_BALL_TOUCH_RGB); pm.emissive.setHex(AR_MINI_BALL_TOUCH_EMISSIVE); }
+          else { pm.color.setHex(AR_MINI_BALL_RGB); pm.emissive.setHex(AR_MINI_BALL_EMISSIVE); }
+        }
+      }
+      // v81-ar: the mini floor set — the lab's own floor
+      // visible, every other floor mesh hidden (item 3)
+      function arMiniFloorApply() {
+        for (var mf = 0; mf < arFloorMeshes.length; mf++) {
+          arFloorMeshes[mf].visible = arLabFloorMeshes.indexOf(arFloorMeshes[mf]) >= 0;
+        }
+      }
       function arMiniEnter() {
         arMiniLive = true;
         arMiniTarget = -1;
@@ -4379,17 +4499,34 @@
         if (arMiniGroup) arMiniGroup.visible = true;
         // v80-ar: the red columns leave the mini view
         if (arRedColGroup) arRedColGroup.visible = false;
-        // v80-ar: seed the manipulable presentation state —
-        // the v79 fixed placement (the lab centre
-        // AR_MINI_DIST ahead of the session start, its
-        // floor at table height, turned with the Lobby
-        // spawn's facing) is simply where every
-        // manipulation starts from
-        arMiniYaw = SPAWN.yaw;
-        arMiniK = AR_MINI_K;
-        arMiniView.set(0, AR_MINI_TABLE, -AR_MINI_DIST);
+        // v81-ar: in the mini lab the floor is the lab's
+        // own only, and nothing may vanish at an angle
+        arMiniFloorApply();
+        arMiniCullOff();
+        arMiniPaintBalls(-1);
+        // v81-ar: seed the manipulable presentation state —
+        // the remembered placement when a valid save
+        // exists, otherwise the v79 fixed placement (the
+        // lab centre AR_MINI_DIST ahead of the session
+        // start, its floor at table height, turned with
+        // the Lobby spawn's facing), which is then saved
+        // as the placement to remember
+        var savedMini = arMiniLoadState();
+        if (savedMini) {
+          arMiniYaw = savedMini.yaw;
+          arMiniK = savedMini.k;
+          arMiniView.set(savedMini.x, savedMini.y, savedMini.z);
+        } else {
+          arMiniYaw = SPAWN.yaw;
+          arMiniK = AR_MINI_K;
+          arMiniView.set(0, AR_MINI_TABLE, -AR_MINI_DIST);
+        }
         arMiniApply();
+        arMiniSaveState();
       }
+      // (arMiniApply itself is unchanged from v80-ar and
+      // is appended to this replacement verbatim below —
+      // see ENTER_FULL.)
       // v80-ar: push the presentation state (yaw, scale,
       // centre view position) onto the rig. The view of a
       // world point P is R(yaw)^-1 (P - T) / K, so solve
@@ -4418,6 +4555,12 @@
         if (arMiniGroup) arMiniGroup.visible = false;
         // v80-ar: full scale again — the red columns are back
         if (arRedColGroup) arRedColGroup.visible = true;
+        // v81-ar: full scale again — culling is back on, the
+        // balls are blue, and the floor returns to the
+        // full-scale AR state (the building toggle's word)
+        arMiniCullRestore();
+        arMiniPaintBalls(-1);
+        for (var tf = 0; tf < arFloorMeshes.length; tf++) arFloorMeshes[tf].visible = arBldgShown;
         // back to 1:1 BEFORE the placement call, so its
         // head-offset compensation reads the world as usual
         rig.scale.set(1, 1, 1);
@@ -4469,10 +4612,21 @@
       // read here, and a pinch in mini mode selects
       // nothing. While the manipulation runs, the
       // selection cannot fire.
+      // v81-ar: a ball a controller touches turns RED
+      // (contact is computed with no squeeze held, so the
+      // visitor sees the touch register before committing
+      // to the hold); the mini floor set is re-asserted
+      // here as tick asserts the full-scale set; and the
+      // frame a manipulation ends, the placement is saved
+      // for the next visit.
       function updateArMini() {
         if (!arMiniLive) return;
         var now = performance.now();
         if (arRedColGroup) arRedColGroup.visible = false;
+        arMiniFloorApply();
+        // v81-ar: culling stays off for the whole mini
+        // visit, including anything born since the entry
+        arMiniCullOff();
         // one consistent rig matrix for this pass's
         // world <-> reference conversions
         rig.updateMatrixWorld(true);
@@ -4511,6 +4665,7 @@
         var both = arMiniSq.left && arMiniSq.right && grips.left && grips.right;
         if (both) {
           // ---- the two-grip manipulation ----
+          arMiniPaintBalls(-1);
           arMiniGripRef(grips.left, arMiniGripL);
           arMiniGripRef(grips.right, arMiniGripR);
           var midX = (arMiniGripL.x + arMiniGripR.x) / 2;
@@ -4562,7 +4717,32 @@
           arMiniTarget = -1;
           arMiniT0 = 0;
         } else {
-          arMiniManip = null;
+          // v81-ar: the frame the manipulation ends, the
+          // placement is remembered for the next visit
+          if (arMiniManip) { arMiniManip = null; arMiniSaveState(); }
+          // ---- contact: a touched ball turns red ----
+          // the same contact test the selection below uses
+          // (the grip's point within the touch halo), run
+          // with no squeeze required. v81-ar: the halo
+          // keeps the v80 ball's apparent size — 1.5 world
+          // units of radius over the current scale, plus
+          // the same 0.07 m tolerance — even though the
+          // ball itself is 0.45 now, so the small balls
+          // stay exactly as easy to touch as the big ones.
+          var touchR = 1.5 / arMiniK + 0.07;
+          var contact = -1;
+          var csides = ["left", "right"];
+          for (var c2 = 0; c2 < csides.length; c2++) {
+            if (!grips[csides[c2]]) continue;
+            arMiniGripRef(grips[csides[c2]], arMiniV);
+            for (var cm = 0; cm < arMiniMarkers.length; cm++) {
+              arMiniMarkers[cm].getWorldPosition(arMiniW);
+              rig.worldToLocal(arMiniW);
+              if (arMiniW.distanceTo(arMiniV) <= touchR) { contact = cm; break; }
+            }
+            if (contact >= 0) break;
+          }
+          arMiniPaintBalls(contact);
           // ---- the selection: touch + squeeze + clock ----
           var target = -1, targetProg = 0;
           var sides = ["left", "right"];
@@ -4570,10 +4750,6 @@
             var side = sides[s2];
             if (!arMiniSq[side] || !grips[side]) continue;
             arMiniGripRef(grips[side], arMiniV);
-            // the ball's apparent radius at this scale,
-            // plus a small touch tolerance — the same
-            // contact idea as the controller grab's reach
-            var touchR = 1.5 / arMiniK + 0.07;
             for (var m = 0; m < arMiniMarkers.length; m++) {
               arMiniMarkers[m].getWorldPosition(arMiniW);
               rig.worldToLocal(arMiniW);
@@ -4862,6 +5038,24 @@
               rightY = sy;
             }
           } else if (src.handedness === "left") {
+            // v81-ar (Rodrigo, Dec 19, 2026): in a full-scale
+            // AR session the LEFT stick click toggles the
+            // building and the floor on and off together —
+            // "no AR eu ligar o prédio e o chão quando
+            // apertar o Joystick esquerdo". Edge-detected
+            // like the right stick's own toggle above, so
+            // one press fires exactly one flip; tick()
+            // asserts the state every frame from
+            // arBldgShown. The gate is the AR flag itself:
+            // it is only ever set inside enterAR, so VR
+            // sessions never enter this block, and updateVR
+            // never runs while the mini lab is up, so the
+            // click does nothing new there either.
+            if (arSessionLive && !arMiniLive) {
+              var bldgClick = vrStickClickDown(gp);
+              if (bldgClick && !arBldgClickPrev) arBldgShown = !arBldgShown;
+              arBldgClickPrev = bldgClick;
+            }
             if (Math.abs(sx) > 0.12 || Math.abs(sy) > 0.12) {
               moveX = sx; moveY = sy; leftActive = true;
             }
@@ -9924,6 +10118,34 @@
                   var fsx = arFb.max.x - arFb.min.x, fsy = arFb.max.y - arFb.min.y, fsz = arFb.max.z - arFb.min.z;
                   if ((fsx > 3 || fsz > 3) && fsy < 0.35 && arFb.max.y <= 0.12 && arFb.min.y >= -0.1) arFloorMeshes.push(o);
                 });
+                // v81-ar (Rodrigo, Dec 19, 2026): "Quero o piso
+                // apenas embaixo do lab... Apenas no Mini
+                // Mundo." Of the floor meshes above, the ones
+                // that lie UNDER THE LAB are those whose
+                // bounding-box centre falls inside the lab
+                // footprint — the Overview's lab block (the
+                // union of the lab's own exterior walls:
+                // X -66.13..12.52, Z -13.78..5.97). Measured
+                // on the built scene that keeps six of the
+                // seven: the green zone, the dark lab
+                // platform, the Showroom slab and its three
+                // pads. The one it leaves out is the ground
+                // plane, whose sheet runs from the lab's
+                // north wall 57 m south past its south wall
+                // into the open warehouse — in the miniature
+                // it reads as a vast apron around the lab,
+                // which is what he wants gone. Only the mini
+                // presentation reads this set (arMiniEnter /
+                // updateArMini / tick); full-scale AR keeps
+                // hiding every floor mesh unless the building
+                // toggle (item 5) shows them.
+                var arFbC = new THREE.Box3();
+                for (var lf = 0; lf < arFloorMeshes.length; lf++) {
+                  arFbC.setFromObject(arFloorMeshes[lf]);
+                  var lcx = (arFbC.min.x + arFbC.max.x) / 2;
+                  var lcz = (arFbC.min.z + arFbC.max.z) / 2;
+                  if (lcx >= -66.13 && lcx <= 12.52 && lcz >= -13.78 && lcz <= 5.97) arLabFloorMeshes.push(arFloorMeshes[lf]);
+                }
                 buildDog(dogTris, matsByName);
                 dogTris = null;
                 var humStatic = buildHumanoid(humPool, matsByName);
@@ -10238,10 +10460,18 @@
           // back, and any later viewpoint jump does the same.
           // The flag is only ever set inside enterAR, so VR
           // and desktop frames skip this untouched.
+          // v81-ar: the assertion follows the STATE now —
+          // the shell and the floors show what the building
+          // toggle says (arBldgShown, off at every entry);
+          // while the mini lab is up the floors follow the
+          // lab's own set instead (item 3) and the shell
+          // stays with the toggle, which cannot change in
+          // mini mode. The machines and the apron stay off
+          // for the whole session, as before.
           if (arSessionLive) {
-            if (shellGroup) shellGroup.visible = false;
+            if (shellGroup) shellGroup.visible = arBldgShown;
             if (arMachineGroup) arMachineGroup.visible = false;
-            for (var af = 0; af < arFloorMeshes.length; af++) arFloorMeshes[af].visible = false;
+            for (var af = 0; af < arFloorMeshes.length; af++) arFloorMeshes[af].visible = arMiniLive ? (arLabFloorMeshes.indexOf(arFloorMeshes[af]) >= 0) : arBldgShown;
             apron.visible = false;
           }
 

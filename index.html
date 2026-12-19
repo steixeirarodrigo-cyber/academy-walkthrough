@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v82-ar</p>
+        <p class="alt" id="buildTag">Version: v83-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -850,17 +850,18 @@
         // "Botão B na frente e A atrás." The left controller
         // mirrors it (Y/X in place of A/B, a menu button in
         // place of Meta). The front trigger sits under the
-        // plate's front edge. The virtual hand is re-posed
-        // around it: the thumb carried up onto the plate's
-        // edge reaching for the stick, the index forward
-        // onto the front trigger, the other fingers curled
-        // around the handle — so the wearer can see where
-        // their fingers rest. Stylised low-poly in the same
+        // plate's front edge. Stylised low-poly in the same
         // unlit material family as the existing controller
         // hands. updateVRHands shows it only while
         // arSessionLive, and only when the real hand is not
         // the tracked input — pure hand tracking keeps
         // today's hands, and VR never shows it.
+        // v83-ar (Rodrigo, Dec 19, 2026): the virtual hand
+        // that v82 re-posed gripping this controller is
+        // REMOVED — in passthrough the wearer already sees
+        // their real hand around the real controller, so
+        // the model stands alone ("tira a mão do controle
+        // e deixa só o controle").
         // ================================================================
         var q3PlateMat = new THREE.MeshBasicMaterial({ color: 0x17181a, toneMapped: false });
         var q3BodyMat = new THREE.MeshBasicMaterial({ color: 0xe8eaec, toneMapped: false });
@@ -950,39 +951,18 @@
           g.userData.parts = parts;
           return g;
         }
-        // makeHandAR(handedness) — the virtual hand
-        // gripping the Quest 3 controller, in the same
-        // roll frame as makeHand.
+        // makeHandAR(handedness) — v83-ar: the Quest 3
+        // controller ALONE, in the same roll frame as
+        // makeHand. (v82-ar carried a virtual hand gripping
+        // it; Rodrigo's v82 test removed the hand — see the
+        // section header above.)
         function makeHandAR(handedness) {
-          var mirror = handedness === "left" ? 1 : -1;
           var g = new THREE.Group();
           var roll = new THREE.Group();
           roll.rotation.x = -Math.PI / 2;
           g.add(roll);
           var q3 = buildQuest3(handedness);
           roll.add(q3);
-          // palm
-          box(roll, 0.080, 0.030, 0.092, skinMat, 0, 0.002, 0.000);
-          // thumb: base knuckle low on the thumb side, then
-          // the thumb angled up onto the plate, its tip
-          // resting on the plate's edge reaching for the
-          // stick (per the photos)
-          box(roll, 0.022, 0.020, 0.026, skinMat, mirror * 0.043, -0.002, -0.020);
-          var th = box(roll, 0.019, 0.015, 0.048, skinMat, mirror * 0.033, 0.032, -0.030);
-          th.rotation.set(-0.55, mirror * -0.30, 0);
-          var thTip = box(roll, 0.017, 0.012, 0.024, skinMat, mirror * 0.026, 0.057, -0.030);
-          thTip.rotation.set(-0.25, mirror * -0.20, 0);
-          // index: forward along the plate's underside,
-          // its tip hooked down onto the front trigger
-          box(roll, 0.016, 0.015, 0.042, skinMat, mirror * 0.014, 0.026, -0.036);
-          var ixTip = box(roll, 0.015, 0.024, 0.014, skinMat, mirror * 0.010, 0.034, -0.056);
-          ixTip.rotation.x = 0.35;
-          // middle/ring/pinky: one curled block across the
-          // handle's front, with three knuckle bumps
-          box(roll, 0.062, 0.028, 0.032, skinMat, -mirror * 0.002, 0.002, -0.014);
-          for (var fi = 0; fi < 3; fi++) {
-            box(roll, 0.017, 0.014, 0.020, skinMat, -mirror * 0.002 + (fi - 1) * 0.020, 0.014, -0.024);
-          }
           g.visible = false; // updateVRHands shows it in AR only
           g.userData.q3 = q3;
           return g;
@@ -1033,10 +1013,11 @@
           // controller hand model — vrRealHandTracked is defined
           // in the hand-tracking section below
           var show = presenting && e.connected && !vrRealHandTracked(e.handedness);
-          // v82-ar: in an AR session the hand holds the
-          // Quest 3 controller model instead; the plain
-          // hands are the VR (and non-AR) rendering, exactly
-          // as before
+          // v82-ar: in an AR session the Quest 3
+          // controller model shows instead of a hand
+          // (v83-ar: the controller alone, no virtual
+          // hand); the plain hands are the VR (and non-AR)
+          // rendering, exactly as before
           var arCtrl = show && arSessionLive;
           e.left.visible = show && !arSessionLive && e.handedness === "left";
           e.right.visible = show && !arSessionLive && e.handedness !== "left";
@@ -4401,6 +4382,11 @@
             // with the session too
             if (arMiniFloorSlab) arMiniFloorSlab.visible = false;
             arMiniPenClear();
+            // v83-ar: the latch, its plate, the drag and
+            // the return hold end with the session too
+            arMiniSel = -1; arMiniSelT0 = 0; arMiniCountT0 = 0; arMiniPrevContact = -1;
+            arMiniDrag = null; arMiniReturnT0 = 0;
+            if (arMiniSelPlate) arMiniSelPlate.mesh.visible = false;
             rig.scale.set(1, 1, 1);
             rig.position.set(0, 0, 0);
             rig.rotation.set(0, 0, 0);
@@ -4531,7 +4517,18 @@
          builder; VR never shows it. (4) The red pen: a held
          front (index) trigger draws a red stroke on the
          miniature that stays 30 s, fades over 5 s and is
-         removed — see arMiniPenStart and friends. */
+         removed — see arMiniPenStart and friends.
+
+         v83-ar (Dec 19, Rodrigo's v82 test): four changes,
+         all inside the AR/mini scope. (1) The AR hand is
+         gone — only the Quest 3 controller model shows
+         (his real hand is visible in passthrough). (2) The
+         LEFT squeeze alone drags the miniature. (3) The
+         selection LATCHES: a touched ball stays red for
+         10 s under a name plate of its own, and A or B
+         held anywhere runs the countdown on that plate.
+         (4) In full-scale AR, both squeezes held for 1 s
+         bring the mini back (see updateVR). */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -4571,6 +4568,14 @@
       var arMiniPenActive = { left: null, right: null }; // v82-ar: the stroke each hand is drawing now
       var AR_MINI_PEN_HOLD_MS = 30000; // v82-ar: a finished stroke stays fully visible this long
       var AR_MINI_PEN_FADE_MS = 5000; // v82-ar: ...then fades out over this long and is removed
+      var arMiniSel = -1; // v83-ar: the latched ball (10 s window), or -1
+      var arMiniSelT0 = 0; // v83-ar: when the latch window opened
+      var arMiniCountT0 = 0; // v83-ar: the A/B countdown's start (0 = not counting)
+      var arMiniPrevContact = -1; // v83-ar: last frame's touched ball, for the latch edge
+      var AR_MINI_SEL_MS = 10000; // v83-ar: the latched selection's window
+      var arMiniSelPlate = null; // v83-ar: the name/clock plate above the latched ball (built with the markers)
+      var arMiniDrag = null; // v83-ar: the left-squeeze drag snapshot, while the left squeeze alone is held
+      var arMiniReturnT0 = 0; // v83-ar: the full-scale two-squeeze return hold's start (see updateVR)
       var arMiniGripL = new THREE.Vector3(), arMiniGripR = new THREE.Vector3();
       (function buildArMiniMarkers() {
         arMiniGroup = new THREE.Group();
@@ -4612,6 +4617,28 @@
         arMiniFloorSlab.receiveShadow = true;
         arMiniFloorSlab.visible = false;
         scene.add(arMiniFloorSlab);
+        // v83-ar: the latched selection's own plate — a
+        // text plate in the scene (the destination plate's
+        // canvas and style, drawn by vrPlateDraw), parked
+        // directly above the latched ball by
+        // arMiniSelPlateDraw: the destination's name for
+        // the whole 10 s window, and the countdown's clock
+        // while A or B is held. Built like vrMakeTextPlate
+        // but added to the scene, not the camera.
+        arMiniSelPlate = (function () {
+          var cv = document.createElement("canvas");
+          cv.width = 1024; cv.height = 256;
+          var tx = new THREE.CanvasTexture(cv);
+          if (THREE.SRGBColorSpace) tx.colorSpace = THREE.SRGBColorSpace;
+          var ms = new THREE.Mesh(
+            new THREE.PlaneGeometry(1, 0.25),
+            new THREE.MeshBasicMaterial({ map: tx, transparent: true, toneMapped: false, depthTest: false }));
+          ms.renderOrder = 999;
+          ms.frustumCulled = false;
+          ms.visible = false;
+          scene.add(ms);
+          return { mesh: ms, cv: cv, ctx: cv.getContext("2d"), tx: tx, text: null, key: null, prog: null };
+        })();
       })();
       // v81-ar: the mini lab remembers its placement
       // between visits (Rodrigo, approved Dec 19, 2026).
@@ -4707,6 +4734,12 @@
         arMiniTarget = -1;
         arMiniT0 = 0;
         arMiniManip = null;
+        // v83-ar: a fresh visit starts with no drag, no
+        // latch and no return hold in progress
+        arMiniDrag = null;
+        arMiniSel = -1; arMiniSelT0 = 0; arMiniCountT0 = 0; arMiniPrevContact = -1;
+        arMiniReturnT0 = 0;
+        if (arMiniSelPlate) arMiniSelPlate.mesh.visible = false;
         if (arMiniGroup) arMiniGroup.visible = true;
         // v80-ar: the red columns leave the mini view
         if (arRedColGroup) arRedColGroup.visible = false;
@@ -4767,6 +4800,11 @@
         arMiniTarget = -1;
         arMiniT0 = 0;
         arMiniManip = null;
+        // v83-ar: the latch, its plate and any drag go
+        // away with the mini
+        arMiniDrag = null;
+        arMiniSel = -1; arMiniSelT0 = 0; arMiniCountT0 = 0; arMiniPrevContact = -1;
+        if (arMiniSelPlate) arMiniSelPlate.mesh.visible = false;
         if (arMiniGroup) arMiniGroup.visible = false;
         // v80-ar: full scale again — the red columns are back
         if (arRedColGroup) arRedColGroup.visible = true;
@@ -4814,20 +4852,25 @@
       //    turn yaws it around the vertical axis ONLY, the
       //    pair's midpoint carries it. Releasing either
       //    squeeze ends it.
-      //  - That controller TOUCHING a viewpoint ball with
-      //    A or B held (v82-ar; the squeeze selected until
-      //    v81): the selection — the contact test is the
-      //    grab-by-contact of the full-scale lab (the
-      //    grip's point against the part, here the ball),
-      //    the face button is read by vrFaceDown (A/B on
-      //    the right controller, X/Y on the left), and the
-      //    hold runs the pinch's own VR_PINCH_HOLD_MS clock
-      //    on the shared destination plate (vrBtnDestTxt /
-      //    vrBtnDestProg — the same feed updateVR's B/A
-      //    holds use, drawn by the hand pass after this
-      //    pass in tick) before arMiniTransport fires. A
-      //    touch or button released early transports
-      //    nothing.
+      //  - The LEFT squeeze held ALONE (v83-ar): the
+      //    drag — the miniature's centre follows the left
+      //    controller's movement, and releasing remembers
+      //    the placement. The right squeeze alone still
+      //    does nothing.
+      //  - TOUCHING a viewpoint ball (v83-ar): the
+      //    selection LATCHES — the ball turns red and
+      //    stays red for AR_MINI_SEL_MS (10 s), its name
+      //    on the plate above it (arMiniSelPlate); touching
+      //    another ball moves the latch and restarts the
+      //    window. While the window is open, holding A or
+      //    B (either controller, read by vrFaceDown as
+      //    before; a hand drawing with the pen does not
+      //    count) runs the pinch's own VR_PINCH_HOLD_MS
+      //    countdown on that plate, from anywhere, before
+      //    arMiniTransport fires; releasing the button
+      //    early cancels the countdown only. (Until v82
+      //    the hold had to happen while touching, on the
+      //    camera's shared destination plate.)
       //  - A FRONT (index) trigger held (v82-ar): the red
       //    pen — that hand draws on the miniature and
       //    cannot select while it draws.
@@ -4947,6 +4990,24 @@
         arMiniPenStrokes.length = 0;
       }
 
+      // v83-ar: park the selection plate directly above
+      // the latched ball and draw it (name only, or name +
+      // the countdown's clock while A or B is held). The
+      // plate's size and height are set in view terms
+      // (times arMiniK), so it keeps its apparent size as
+      // the miniature is zoomed, and it turns to face the
+      // visitor. idx -1 hides it.
+      function arMiniSelPlateDraw(idx, prog) {
+        if (!arMiniSelPlate) return;
+        if (idx < 0) { arMiniSelPlate.mesh.visible = false; return; }
+        arMiniMarkers[idx].getWorldPosition(arMiniW);
+        arMiniSelPlate.mesh.position.set(arMiniW.x, arMiniW.y + 0.45 + 0.10 * arMiniK, arMiniW.z);
+        var pw = 0.38 * arMiniK;
+        arMiniSelPlate.mesh.scale.set(pw, pw, 1);
+        camera.getWorldQuaternion(arMiniSelPlate.mesh.quaternion);
+        vrPlateDraw(arMiniSelPlate, VIEWPOINTS[idx].name, prog);
+      }
+
       function updateArMini() {
         if (!arMiniLive) return;
         var now = performance.now();
@@ -5050,6 +5111,13 @@
           // selection never fires while manipulating
           arMiniTarget = -1;
           arMiniT0 = 0;
+          // v83-ar: the manipulation also cancels the
+          // latch's countdown and hides its plate, and
+          // drops any left-hand drag (the latch itself
+          // survives — its window keeps running)
+          arMiniCountT0 = 0;
+          arMiniDrag = null;
+          if (arMiniSelPlate) arMiniSelPlate.mesh.visible = false;
           // v82-ar: the manipulation also ends any pen
           // stroke in progress — it takes precedence
           if (arMiniPenActive.left) arMiniPenFinish("left", now);
@@ -5058,6 +5126,44 @@
           // v81-ar: the frame the manipulation ends, the
           // placement is remembered for the next visit
           if (arMiniManip) { arMiniManip = null; arMiniSaveState(); }
+
+          // ---- the left-hand drag (v83-ar) ----
+          // The LEFT squeeze ALONE grabs the miniature:
+          // the snapshot logic of the two-grip
+          // manipulation with one hand — while it is held,
+          // the centre follows the left controller's own
+          // movement (the grip's reference-frame position
+          // is invariant under the rig's motion, so the
+          // point of the lab under the grip stays under
+          // the grip). Releasing ends the drag and
+          // remembers the placement, as the manipulation's
+          // end does. (Both squeezes together are the
+          // manipulation above — it takes the frame first,
+          // so a second squeeze joining mid-drag hands
+          // over to it.)
+          if (arMiniSq.left && !arMiniSq.right && grips.left) {
+            arMiniGripRef(grips.left, arMiniGripL);
+            if (!arMiniDrag) {
+              arMiniDrag = {
+                gx: arMiniGripL.x, gy: arMiniGripL.y, gz: arMiniGripL.z,
+                vx: arMiniView.x, vy: arMiniView.y, vz: arMiniView.z
+              };
+            } else {
+              var dvx = arMiniDrag.vx + (arMiniGripL.x - arMiniDrag.gx);
+              var dvy = arMiniDrag.vy + (arMiniGripL.y - arMiniDrag.gy);
+              var dvz = arMiniDrag.vz + (arMiniGripL.z - arMiniDrag.gz);
+              if (dvy < AR_MINI_VIEW_MIN_Y) dvy = AR_MINI_VIEW_MIN_Y;
+              if (dvy > AR_MINI_VIEW_MAX_Y) dvy = AR_MINI_VIEW_MAX_Y;
+              var drr = Math.sqrt(dvx * dvx + dvz * dvz);
+              if (drr > AR_MINI_VIEW_MAX_R) { dvx *= AR_MINI_VIEW_MAX_R / drr; dvz *= AR_MINI_VIEW_MAX_R / drr; }
+              else if (drr > 0.0001 && drr < AR_MINI_VIEW_MIN_R) { dvx *= AR_MINI_VIEW_MIN_R / drr; dvz *= AR_MINI_VIEW_MIN_R / drr; }
+              arMiniView.set(dvx, dvy, dvz);
+              arMiniApply();
+            }
+          } else if (arMiniDrag) {
+            arMiniDrag = null;
+            arMiniSaveState();
+          }
 
           // ---- the red pen (v82-ar) ----
           // A held FRONT trigger draws on the miniature.
@@ -5101,41 +5207,48 @@
             }
             if (contact >= 0) break;
           }
-          arMiniPaintBalls(contact);
-          // ---- the selection: touch + A or B + clock (v82-ar) ----
-          var target = -1, targetProg = 0;
-          var sides = ["left", "right"];
-          for (var s2 = 0; s2 < sides.length; s2++) {
-            var side = sides[s2];
-            if (!arMiniFace[side] || !grips[side]) continue;
-            if (arMiniPenActive[side]) continue; // v82-ar: a drawing hand does not select
-            arMiniGripRef(grips[side], arMiniV);
-            for (var m = 0; m < arMiniMarkers.length; m++) {
-              arMiniMarkers[m].getWorldPosition(arMiniW);
-              rig.worldToLocal(arMiniW);
-              if (arMiniW.distanceTo(arMiniV) <= touchR) { target = m; break; }
-            }
-            if (target >= 0) break;
+          // ---- the latched selection (v83-ar) ----
+          // A touch latches (the contact edge onto a
+          // ball): the window opens, the countdown resets.
+          // The window lapses on its own after
+          // AR_MINI_SEL_MS. The countdown runs while A or
+          // B is held on a hand that is not drawing, from
+          // anywhere; the fire frame draws the name above
+          // the ball with the clock complete before the
+          // transport, as the old plate did on its fire
+          // frames.
+          if (arMiniSel >= 0 && now - arMiniSelT0 > AR_MINI_SEL_MS) {
+            arMiniSel = -1; arMiniSelT0 = 0; arMiniCountT0 = 0;
           }
-          if (target !== arMiniTarget) { arMiniTarget = target; arMiniT0 = target >= 0 ? now : 0; }
-          if (arMiniTarget >= 0 && arMiniT0) {
-            targetProg = (now - arMiniT0) / VR_PINCH_HOLD_MS;
-            if (targetProg >= 1) {
-              var doneIdx = arMiniTarget;
-              // the fire frame shows the name with the
-              // clock complete, exactly as the pinch's and
-              // the buttons' fire frames do — the hand
-              // pass renders the plate after this pass
-              vrBtnDestTxt = VIEWPOINTS[doneIdx].name;
-              vrBtnDestProg = 1;
-              arMiniTransport(doneIdx);
-              return;
-            }
-            vrBtnDestTxt = VIEWPOINTS[arMiniTarget].name;
-            vrBtnDestProg = targetProg;
+          if (contact >= 0 && contact !== arMiniPrevContact) {
+            arMiniSel = contact; arMiniSelT0 = now; arMiniCountT0 = 0;
           }
+          arMiniPrevContact = contact;
+          // the latched ball wears the red for the whole
+          // window; with no latch, the touched ball does
+          // (v81-ar), exactly as before
+          arMiniPaintBalls(arMiniSel >= 0 ? arMiniSel : contact);
+          var countProg = 0, counting = false;
+          if (arMiniSel >= 0) {
+            var faceHeld = (arMiniFace.left && !arMiniPenActive.left) ||
+              (arMiniFace.right && !arMiniPenActive.right);
+            if (faceHeld) {
+              if (!arMiniCountT0) arMiniCountT0 = now;
+              countProg = (now - arMiniCountT0) / VR_PINCH_HOLD_MS;
+              counting = true;
+              if (countProg >= 1) {
+                var doneIdx = arMiniSel;
+                arMiniSelPlateDraw(doneIdx, 1);
+                arMiniTransport(doneIdx);
+                return;
+              }
+            } else {
+              arMiniCountT0 = 0;
+            }
+          }
+          arMiniSelPlateDraw(arMiniSel, counting ? countProg : null);
           for (var m3 = 0; m3 < arMiniMarkers.length; m3++) {
-            var s3 = m3 === arMiniTarget ? 1 + 0.7 * Math.max(0, Math.min(1, targetProg)) : 1;
+            var s3 = m3 === arMiniSel ? 1 + 0.7 * Math.max(0, Math.min(1, countProg)) : 1;
             arMiniMarkers[m3].scale.set(s3, s3, s3);
           }
         }
@@ -5442,6 +5555,32 @@
         var btnShowPrev = vrBtnHoldStep(vrBtnHoldPrev, btnPrevDown, -1, btnNow);
         var btnShow = btnShowPrev || btnShowNext;
         if (btnShow) { vrBtnDestTxt = btnShow.txt; vrBtnDestProg = btnShow.prog; }
+        // v83-ar (Rodrigo, Dec 19, 2026 — his corrected
+        // word, approved live: "seguro os dois punhos
+        // juntos por um segundo"): the way BACK to the
+        // mini lab. In a full-scale AR session (the mini
+        // not up), holding BOTH squeezes together for a
+        // full second re-enters the mini, presented as on
+        // entry — arMiniEnter reads the remembered
+        // placement. A shorter two-squeeze press does
+        // nothing new: the squeezes keep their ordinary
+        // grab job below that second. The gate is the AR
+        // flag itself, so VR sessions never enter here;
+        // and updateVR never runs while the mini lab is
+        // up, so the mini's own two-grip manipulation is
+        // untouched. (vrSqueezeDown was re-earned from
+        // this frame's controller sources at the top of
+        // this pass — hand sources never set it, so a
+        // bare-hands visitor cannot trigger this.)
+        if (arSessionLive && !arMiniLive) {
+          if (vrSqueezeDown.left && vrSqueezeDown.right) {
+            if (!arMiniReturnT0) arMiniReturnT0 = btnNow;
+            else if (btnNow - arMiniReturnT0 >= VR_PINCH_HOLD_MS) {
+              arMiniReturnT0 = 0;
+              arMiniEnter();
+            }
+          } else arMiniReturnT0 = 0;
+        } else arMiniReturnT0 = 0;
         // smooth turn: the right thumbstick rotates the rig
         // continuously — deflection sets the rate, up to ~1.9 rad/s
         // (about 110°/s) at full tilt — so turning feels like the

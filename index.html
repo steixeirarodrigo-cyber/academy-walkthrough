@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v81-ar</p>
+        <p class="alt" id="buildTag">Version: v82-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -838,17 +838,171 @@
           return g;
         }
 
+        // ================================================================
+        // v82-ar: the Quest 3 (Touch Plus) controller, held —
+        // AR sessions only. Built from Rodrigo's photos of
+        // his real right controller (Dec 19): a large matte
+        // BLACK oval plate on a WHITE body and handle, no
+        // tracking ring. On the plate (holder's top view,
+        // controller pointing forward): front row B (left)
+        // and thumbstick (right), A centred just behind the
+        // stick, the Meta button behind-right below A —
+        // "Botão B na frente e A atrás." The left controller
+        // mirrors it (Y/X in place of A/B, a menu button in
+        // place of Meta). The front trigger sits under the
+        // plate's front edge. The virtual hand is re-posed
+        // around it: the thumb carried up onto the plate's
+        // edge reaching for the stick, the index forward
+        // onto the front trigger, the other fingers curled
+        // around the handle — so the wearer can see where
+        // their fingers rest. Stylised low-poly in the same
+        // unlit material family as the existing controller
+        // hands. updateVRHands shows it only while
+        // arSessionLive, and only when the real hand is not
+        // the tracked input — pure hand tracking keeps
+        // today's hands, and VR never shows it.
+        // ================================================================
+        var q3PlateMat = new THREE.MeshBasicMaterial({ color: 0x17181a, toneMapped: false });
+        var q3BodyMat = new THREE.MeshBasicMaterial({ color: 0xe8eaec, toneMapped: false });
+        var q3BtnMat = new THREE.MeshBasicMaterial({ color: 0x26282b, toneMapped: false });
+        function q3LabelTexture(draw) {
+          var c = document.createElement("canvas");
+          c.width = 64; c.height = 64;
+          var x = c.getContext("2d");
+          x.clearRect(0, 0, 64, 64);
+          draw(x);
+          var t = new THREE.CanvasTexture(c);
+          t.anisotropy = 4;
+          return t;
+        }
+        function q3LetterTexture(letter) {
+          return q3LabelTexture(function (x) {
+            x.fillStyle = "#cfd4d9";
+            x.font = "bold 40px Arial, sans-serif";
+            x.textAlign = "center"; x.textBaseline = "middle";
+            x.fillText(letter, 32, 34);
+          });
+        }
+        var q3MetaTexture = q3LabelTexture(function (x) {
+          x.strokeStyle = "#cfd4d9"; x.lineWidth = 6;
+          x.beginPath(); x.arc(24, 32, 10, 0, Math.PI * 2); x.stroke();
+          x.beginPath(); x.arc(40, 32, 10, 0, Math.PI * 2); x.stroke();
+        });
+        var q3MenuTexture = q3LabelTexture(function (x) {
+          x.fillStyle = "#cfd4d9";
+          x.fillRect(14, 20, 36, 5); x.fillRect(14, 30, 36, 5); x.fillRect(14, 40, 36, 5);
+        });
+        function q3Disc(parent, r, h, mat, x, y, z) {
+          var m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 28), mat);
+          m.position.set(x, y, z);
+          parent.add(m);
+          return m;
+        }
+        function q3Button(parent, x, z, topY, tex) {
+          var b = q3Disc(parent, 0.0062, 0.0026, q3BtnMat, x, topY, z);
+          if (tex) {
+            var p = new THREE.Mesh(new THREE.PlaneGeometry(0.0095, 0.0095),
+              new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false }));
+            p.rotation.x = -Math.PI / 2;
+            p.position.set(x, topY + 0.0015, z);
+            parent.add(p);
+          }
+          return b;
+        }
+        // buildQuest3(handedness) — the controller alone,
+        // in the hand models' frame (front -Z, plate up
+        // +Y). Layout from the photos, holder's top view;
+        // sx mirrors X for the left controller.
+        function buildQuest3(handedness) {
+          var sx = handedness === "left" ? -1 : 1;
+          var g = new THREE.Group();
+          var parts = {};
+          // the white body under the plate, then the black
+          // plate itself: two elliptical discs (a unit
+          // cylinder scaled to an oval)
+          var body = q3Disc(g, 0.5, 0.012, q3BodyMat, 0, 0.046, -0.004);
+          body.scale.set(0.066, 1, 0.086);
+          var plate = q3Disc(g, 0.5, 0.010, q3PlateMat, 0, 0.054, -0.004);
+          plate.scale.set(0.070, 1, 0.090);
+          parts.plate = plate;
+          // the handle: a tapered white grip dropping from
+          // under the plate, its bottom tilted back toward
+          // the holder
+          var handle = new THREE.Mesh(new THREE.CylinderGeometry(0.0165, 0.0140, 0.100, 20), q3BodyMat);
+          handle.position.set(0, -0.002, 0.014);
+          handle.rotation.x = -0.30;
+          g.add(handle);
+          parts.handle = handle;
+          // the front trigger, under the plate's front edge
+          var trig = box(g, 0.020, 0.013, 0.011, q3BodyMat, 0, 0.040, -0.052);
+          trig.rotation.x = 0.45;
+          parts.trigger = trig;
+          // the thumbstick: base and cap, front-right of
+          // the plate (mirrored on the left)
+          q3Disc(g, 0.0075, 0.004, q3BtnMat, sx * 0.016, 0.060, -0.024);
+          parts.stick = q3Disc(g, 0.0095, 0.005, q3BtnMat, sx * 0.016, 0.064, -0.024);
+          // front-left button (B / Y), main button (A / X)
+          // centred just behind the stick, system button
+          // (Meta / menu) behind-right below it
+          parts.btnFront = q3Button(g, sx * -0.016, -0.022, 0.0595, q3LetterTexture(handedness === "left" ? "Y" : "B"));
+          parts.btnMain = q3Button(g, sx * 0.008, 0.000, 0.0595, q3LetterTexture(handedness === "left" ? "X" : "A"));
+          parts.btnSys = q3Button(g, sx * 0.020, 0.018, 0.0595, handedness === "left" ? q3MenuTexture : q3MetaTexture);
+          g.userData.parts = parts;
+          return g;
+        }
+        // makeHandAR(handedness) — the virtual hand
+        // gripping the Quest 3 controller, in the same
+        // roll frame as makeHand.
+        function makeHandAR(handedness) {
+          var mirror = handedness === "left" ? 1 : -1;
+          var g = new THREE.Group();
+          var roll = new THREE.Group();
+          roll.rotation.x = -Math.PI / 2;
+          g.add(roll);
+          var q3 = buildQuest3(handedness);
+          roll.add(q3);
+          // palm
+          box(roll, 0.080, 0.030, 0.092, skinMat, 0, 0.002, 0.000);
+          // thumb: base knuckle low on the thumb side, then
+          // the thumb angled up onto the plate, its tip
+          // resting on the plate's edge reaching for the
+          // stick (per the photos)
+          box(roll, 0.022, 0.020, 0.026, skinMat, mirror * 0.043, -0.002, -0.020);
+          var th = box(roll, 0.019, 0.015, 0.048, skinMat, mirror * 0.033, 0.032, -0.030);
+          th.rotation.set(-0.55, mirror * -0.30, 0);
+          var thTip = box(roll, 0.017, 0.012, 0.024, skinMat, mirror * 0.026, 0.057, -0.030);
+          thTip.rotation.set(-0.25, mirror * -0.20, 0);
+          // index: forward along the plate's underside,
+          // its tip hooked down onto the front trigger
+          box(roll, 0.016, 0.015, 0.042, skinMat, mirror * 0.014, 0.026, -0.036);
+          var ixTip = box(roll, 0.015, 0.024, 0.014, skinMat, mirror * 0.010, 0.034, -0.056);
+          ixTip.rotation.x = 0.35;
+          // middle/ring/pinky: one curled block across the
+          // handle's front, with three knuckle bumps
+          box(roll, 0.062, 0.028, 0.032, skinMat, -mirror * 0.002, 0.002, -0.014);
+          for (var fi = 0; fi < 3; fi++) {
+            box(roll, 0.017, 0.014, 0.020, skinMat, -mirror * 0.002 + (fi - 1) * 0.020, 0.014, -0.024);
+          }
+          g.visible = false; // updateVRHands shows it in AR only
+          g.userData.q3 = q3;
+          return g;
+        }
+
         for (var i = 0; i < 2; i++) {
           var grip = renderer.xr.getControllerGrip(i);
           var entry = {
             grip: grip,
             left: makeHand("left"),
             right: makeHand("right"),
+            arLeft: makeHandAR("left"),
+            arRight: makeHandAR("right"),
             handedness: null,
             connected: false
           };
           grip.add(entry.left);
           grip.add(entry.right);
+          grip.add(entry.arLeft);
+          grip.add(entry.arRight);
           // children of the rig, like the camera: rig moves (spawn,
           // glide, turns, viewpoint jumps) carry the hands with them
           rig.add(grip);
@@ -879,8 +1033,15 @@
           // controller hand model — vrRealHandTracked is defined
           // in the hand-tracking section below
           var show = presenting && e.connected && !vrRealHandTracked(e.handedness);
-          e.left.visible = show && e.handedness === "left";
-          e.right.visible = show && e.handedness !== "left";
+          // v82-ar: in an AR session the hand holds the
+          // Quest 3 controller model instead; the plain
+          // hands are the VR (and non-AR) rendering, exactly
+          // as before
+          var arCtrl = show && arSessionLive;
+          e.left.visible = show && !arSessionLive && e.handedness === "left";
+          e.right.visible = show && !arSessionLive && e.handedness !== "left";
+          if (e.arLeft) e.arLeft.visible = arCtrl && e.handedness === "left";
+          if (e.arRight) e.arRight.visible = arCtrl && e.handedness !== "left";
         }
       }
       /* ============ hand tracking — TEST build (Dec 13, 2026) =====
@@ -4236,6 +4397,10 @@
             // v81-ar: culling back on if the session ends
             // with the mini lab still up
             arMiniCullRestore();
+            // v82-ar: the mini's slab and pen marks end
+            // with the session too
+            if (arMiniFloorSlab) arMiniFloorSlab.visible = false;
+            arMiniPenClear();
             rig.scale.set(1, 1, 1);
             rig.position.set(0, 0, 0);
             rig.rotation.set(0, 0, 0);
@@ -4347,7 +4512,26 @@
          entry when a valid save exists. In FULL-SCALE AR
          (never here), the left stick click toggles the
          building and the floor on and off together — see
-         arBldgShown in updateVR and tick. */
+         arBldgShown in updateVR and tick.
+
+         v82-ar (Dec 19, Rodrigo's v81 test): four changes,
+         all inside the AR/mini scope. (1) The mini stands on
+         its own floor slab — the model's lab-area meshes are
+         frames and edging, not a surface (measured ~6%
+         top-facing cover of the lab footprint), so a thin
+         box spanning exactly the lab footprint, top at the
+         model's floor level, shows only while the mini is
+         up (arMiniFloorSlab). (2) The jump uses A or B:
+         touch a ball and hold either face button on the
+         touching controller for the usual second; the
+         squeeze no longer selects in the mini (the two-grip
+         manipulation still uses both squeezes). (3) In AR
+         the virtual hand holds a stylised Quest 3 (Touch
+         Plus) controller — see makeHandAR by the hand
+         builder; VR never shows it. (4) The red pen: a held
+         front (index) trigger draws a red stroke on the
+         miniature that stays 30 s, fades over 5 s and is
+         removed — see arMiniPenStart and friends. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -4363,6 +4547,7 @@
       var AR_MINI_VIEW_MIN_Y = 0.25, AR_MINI_VIEW_MAX_Y = 2.2;
       var AR_MINI_VIEW_MIN_R = 0.5, AR_MINI_VIEW_MAX_R = 4.5;
       var arMiniGroup = null;
+      var arMiniFloorSlab = null; // v82-ar: the mini's own floor slab (see buildArMiniMarkers)
       var arMiniMarkers = [];
       var arMiniTarget = -1;
       var arMiniT0 = 0;
@@ -4379,6 +4564,13 @@
       var arMiniView = new THREE.Vector3(0, AR_MINI_TABLE, -AR_MINI_DIST);
       var arMiniManip = null; // the two-grip snapshot, while both squeezes are held
       var arMiniSq = { left: false, right: false }; // this frame's squeeze levels, read by the mini pass itself
+      var arMiniFace = { left: false, right: false }; // v82-ar: this frame's A-or-B levels (vrFaceDown), read by the mini pass
+      var arMiniFront = { left: false, right: false }; // v82-ar: this frame's front (index) trigger levels, for the red pen
+      var arMiniPenGroup = null; // v82-ar: the red pen's strokes live here, in world (model) space
+      var arMiniPenStrokes = []; // v82-ar: finished strokes { mesh, doneAt }
+      var arMiniPenActive = { left: null, right: null }; // v82-ar: the stroke each hand is drawing now
+      var AR_MINI_PEN_HOLD_MS = 30000; // v82-ar: a finished stroke stays fully visible this long
+      var AR_MINI_PEN_FADE_MS = 5000; // v82-ar: ...then fades out over this long and is removed
       var arMiniGripL = new THREE.Vector3(), arMiniGripR = new THREE.Vector3();
       (function buildArMiniMarkers() {
         arMiniGroup = new THREE.Group();
@@ -4401,6 +4593,25 @@
           arMiniMarkers.push(pin);
         }
         scene.add(arMiniGroup);
+        // v82-ar: the mini's own floor. The model's lab-area
+        // meshes turned out to be frames and edging, not a
+        // surface (measured: ~6% top-facing cover of the lab
+        // footprint, and the one real surface — the ground
+        // plane — is exactly what the mini must keep
+        // hidden), so the mini stands on a dedicated slab: a
+        // thin box spanning exactly the lab footprint, its
+        // top at the model's floor level. Visible only while
+        // the mini is up (arMiniEnter shows it, updateArMini
+        // re-asserts it, arMiniTransport and the session-end
+        // path hide it).
+        arMiniFloorSlab = new THREE.Mesh(
+          new THREE.BoxGeometry(78.65, 0.3, 19.75),
+          new THREE.MeshStandardMaterial({ color: 0x8b8d90, roughness: 0.96, metalness: 0.0 })
+        );
+        arMiniFloorSlab.position.set(-26.805, -0.152, -3.905);
+        arMiniFloorSlab.receiveShadow = true;
+        arMiniFloorSlab.visible = false;
+        scene.add(arMiniFloorSlab);
       })();
       // v81-ar: the mini lab remembers its placement
       // between visits (Rodrigo, approved Dec 19, 2026).
@@ -4503,6 +4714,10 @@
         // own only, and nothing may vanish at an angle
         arMiniFloorApply();
         arMiniCullOff();
+        // v82-ar: the mini's own floor slab up, and a fresh
+        // visit starts with no pen marks
+        if (arMiniFloorSlab) arMiniFloorSlab.visible = true;
+        arMiniPenClear();
         arMiniPaintBalls(-1);
         // v81-ar: seed the manipulable presentation state —
         // the remembered placement when a valid save
@@ -4560,6 +4775,10 @@
         // full-scale AR state (the building toggle's word)
         arMiniCullRestore();
         arMiniPaintBalls(-1);
+        // v82-ar: full scale again — the mini's slab and
+        // its pen marks go away with the mini
+        if (arMiniFloorSlab) arMiniFloorSlab.visible = false;
+        arMiniPenClear();
         for (var tf = 0; tf < arFloorMeshes.length; tf++) arFloorMeshes[tf].visible = arBldgShown;
         // back to 1:1 BEFORE the placement call, so its
         // head-offset compensation reads the world as usual
@@ -4595,19 +4814,23 @@
       //    turn yaws it around the vertical axis ONLY, the
       //    pair's midpoint carries it. Releasing either
       //    squeeze ends it.
-      //  - ONE squeeze held with that controller TOUCHING
-      //    a viewpoint ball: the selection — the contact
-      //    test is the grab-by-contact of the full-scale
-      //    lab (the grip's point against the part, here
-      //    the ball), the squeeze is the grab's own button
-      //    (buttons[1], vrTriggerDown), and the hold runs
-      //    the pinch's own VR_PINCH_HOLD_MS clock on the
-      //    shared destination plate (vrBtnDestTxt /
+      //  - That controller TOUCHING a viewpoint ball with
+      //    A or B held (v82-ar; the squeeze selected until
+      //    v81): the selection — the contact test is the
+      //    grab-by-contact of the full-scale lab (the
+      //    grip's point against the part, here the ball),
+      //    the face button is read by vrFaceDown (A/B on
+      //    the right controller, X/Y on the left), and the
+      //    hold runs the pinch's own VR_PINCH_HOLD_MS clock
+      //    on the shared destination plate (vrBtnDestTxt /
       //    vrBtnDestProg — the same feed updateVR's B/A
       //    holds use, drawn by the hand pass after this
       //    pass in tick) before arMiniTransport fires. A
-      //    touch or squeeze released early transports
+      //    touch or button released early transports
       //    nothing.
+      //  - A FRONT (index) trigger held (v82-ar): the red
+      //    pen — that hand draws on the miniature and
+      //    cannot select while it draws.
       // The v79 pinch selection is gone: no hand joint is
       // read here, and a pinch in mini mode selects
       // nothing. While the manipulation runs, the
@@ -4619,14 +4842,121 @@
       // here as tick asserts the full-scale set; and the
       // frame a manipulation ends, the placement is saved
       // for the next visit.
+      // The red pen — v82-ar. A stroke is a flat ribbon in
+      // world (model) space: two vertices per point, offset
+      // sideways from the direction of travel, at the pen
+      // tip's height — so the mark lies on the miniature
+      // and moves/zooms with it, because the miniature IS
+      // the world seen through the scaled rig. The
+      // geometry is preallocated; an index turns the vertex
+      // pairs into quads and the draw range grows as
+      // points land.
+      var AR_MINI_PEN_MAXPTS = 1024;
+      var arMiniPenTmp = null; // scratch Vector3, made on first use
+      function arMiniPenStart(side) {
+        var geo = new THREE.BufferGeometry();
+        var pos = new Float32Array(AR_MINI_PEN_MAXPTS * 2 * 3);
+        geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        var idx = new Uint16Array((AR_MINI_PEN_MAXPTS - 1) * 6);
+        for (var i = 0; i < AR_MINI_PEN_MAXPTS - 1; i++) {
+          var b6 = i * 6, a2 = i * 2;
+          idx[b6] = a2; idx[b6 + 1] = a2 + 1; idx[b6 + 2] = a2 + 2;
+          idx[b6 + 3] = a2 + 1; idx[b6 + 4] = a2 + 3; idx[b6 + 5] = a2 + 2;
+        }
+        geo.setIndex(new THREE.BufferAttribute(idx, 1));
+        geo.setDrawRange(0, 0);
+        var mat = new THREE.MeshBasicMaterial({ color: 0xe02323, transparent: true, opacity: 1, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+        var mesh = new THREE.Mesh(geo, mat);
+        mesh.frustumCulled = false;
+        mesh.renderOrder = 6;
+        if (!arMiniPenGroup) { arMiniPenGroup = new THREE.Group(); scene.add(arMiniPenGroup); }
+        arMiniPenGroup.add(mesh);
+        var st = { mesh: mesh, side: side, n: 0, lastX: 0, lastY: 0, lastZ: 0, doneAt: 0 };
+        arMiniPenActive[side] = st;
+        return st;
+      }
+      function arMiniPenPoint(st, p) {
+        // p: the pen tip in world space. Points closer than
+        // ~12 cm (model scale) to the last one are skipped —
+        // the ribbon needs travel to have a direction.
+        if (st.n >= AR_MINI_PEN_MAXPTS) return;
+        var dx = p.x - st.lastX, dy = p.y - st.lastY, dz = p.z - st.lastZ;
+        if (st.n > 0 && (dx * dx + dy * dy + dz * dz) < 0.0144) return;
+        var px = 1, pz = 0;
+        if (st.n > 0) {
+          var len = Math.sqrt(dx * dx + dz * dz);
+          if (len > 0.0001) { px = -dz / len; pz = dx / len; }
+        }
+        var attr = st.mesh.geometry.getAttribute("position");
+        var arr = attr.array;
+        var hw = 0.12, lift = 0.05;
+        var i6 = st.n * 6;
+        arr[i6] = p.x + px * hw; arr[i6 + 1] = p.y + lift; arr[i6 + 2] = p.z + pz * hw;
+        arr[i6 + 3] = p.x - px * hw; arr[i6 + 4] = p.y + lift; arr[i6 + 5] = p.z - pz * hw;
+        st.n++;
+        st.lastX = p.x; st.lastY = p.y; st.lastZ = p.z;
+        st.mesh.geometry.setDrawRange(0, st.n >= 2 ? (st.n - 1) * 6 : 0);
+        attr.needsUpdate = true;
+      }
+      function arMiniPenFinish(side, now) {
+        var st = arMiniPenActive[side];
+        if (!st) return;
+        arMiniPenActive[side] = null;
+        if (st.n < 2) { // a tap, not a stroke: drop it
+          if (arMiniPenGroup) arMiniPenGroup.remove(st.mesh);
+          st.mesh.geometry.dispose(); st.mesh.material.dispose();
+          return;
+        }
+        st.doneAt = now;
+        arMiniPenStrokes.push(st);
+      }
+      // Finished strokes stay fully visible for
+      // AR_MINI_PEN_HOLD_MS, then fade over
+      // AR_MINI_PEN_FADE_MS and are removed.
+      function arMiniPenAge(now) {
+        for (var i = arMiniPenStrokes.length - 1; i >= 0; i--) {
+          var st = arMiniPenStrokes[i];
+          var age = now - st.doneAt;
+          if (age >= AR_MINI_PEN_HOLD_MS + AR_MINI_PEN_FADE_MS) {
+            if (arMiniPenGroup) arMiniPenGroup.remove(st.mesh);
+            st.mesh.geometry.dispose(); st.mesh.material.dispose();
+            arMiniPenStrokes.splice(i, 1);
+          } else if (age > AR_MINI_PEN_HOLD_MS) {
+            st.mesh.material.opacity = 1 - (age - AR_MINI_PEN_HOLD_MS) / AR_MINI_PEN_FADE_MS;
+          }
+        }
+      }
+      // The marks belong to the mini visit; leaving the
+      // mini (transport, session end, a fresh entry)
+      // removes them all.
+      function arMiniPenClear() {
+        var sides = ["left", "right"];
+        for (var i = 0; i < sides.length; i++) {
+          var st = arMiniPenActive[sides[i]];
+          if (st) {
+            if (arMiniPenGroup) arMiniPenGroup.remove(st.mesh);
+            st.mesh.geometry.dispose(); st.mesh.material.dispose();
+            arMiniPenActive[sides[i]] = null;
+          }
+        }
+        for (var j = arMiniPenStrokes.length - 1; j >= 0; j--) {
+          var s2 = arMiniPenStrokes[j];
+          if (arMiniPenGroup) arMiniPenGroup.remove(s2.mesh);
+          s2.mesh.geometry.dispose(); s2.mesh.material.dispose();
+        }
+        arMiniPenStrokes.length = 0;
+      }
+
       function updateArMini() {
         if (!arMiniLive) return;
         var now = performance.now();
         if (arRedColGroup) arRedColGroup.visible = false;
         arMiniFloorApply();
+        if (arMiniFloorSlab) arMiniFloorSlab.visible = true; // v82-ar: the mini's floor, re-asserted like the rest
         // v81-ar: culling stays off for the whole mini
         // visit, including anything born since the entry
         arMiniCullOff();
+        arMiniPenAge(now); // v82-ar: the pen's 30 s + fade run in every mini state
         // one consistent rig matrix for this pass's
         // world <-> reference conversions
         rig.updateMatrixWorld(true);
@@ -4644,6 +4974,8 @@
         // pinch is not a squeeze, and selects nothing here.
         var grips = { left: null, right: null };
         arMiniSq.left = false; arMiniSq.right = false;
+        arMiniFace.left = false; arMiniFace.right = false;
+        arMiniFront.left = false; arMiniFront.right = false;
         vrSqueezeDown.left = false; vrSqueezeDown.right = false;
         var session = renderer.xr.getSession();
         if (session) {
@@ -4656,6 +4988,8 @@
               arMiniSq[hand] = true;
               vrSqueezeDown[hand] = true;
             }
+            if (vrFaceDown(src.gamepad, "a") || vrFaceDown(src.gamepad, "b")) arMiniFace[hand] = true;
+            if (vrFrontTriggerDown(src.gamepad)) arMiniFront[hand] = true;
           }
         }
         for (var e = 0; e < vrHands.length; e++) {
@@ -4716,10 +5050,35 @@
           // selection never fires while manipulating
           arMiniTarget = -1;
           arMiniT0 = 0;
+          // v82-ar: the manipulation also ends any pen
+          // stroke in progress — it takes precedence
+          if (arMiniPenActive.left) arMiniPenFinish("left", now);
+          if (arMiniPenActive.right) arMiniPenFinish("right", now);
         } else {
           // v81-ar: the frame the manipulation ends, the
           // placement is remembered for the next visit
           if (arMiniManip) { arMiniManip = null; arMiniSaveState(); }
+
+          // ---- the red pen (v82-ar) ----
+          // A held FRONT trigger draws on the miniature.
+          // The tip is the grip's own point — the same
+          // point the selection's contact test uses — read
+          // in world space, which is the model's space, so
+          // the stroke sticks to the miniature. (The
+          // two-squeeze branch above has already taken any
+          // frame where both squeezes are held.)
+          var penSides = ["left", "right"];
+          for (var ps = 0; ps < penSides.length; ps++) {
+            var pSide = penSides[ps];
+            if (arMiniFront[pSide] && grips[pSide]) {
+              var pst = arMiniPenActive[pSide] || arMiniPenStart(pSide);
+              if (!arMiniPenTmp) arMiniPenTmp = new THREE.Vector3();
+              grips[pSide].grip.getWorldPosition(arMiniPenTmp);
+              arMiniPenPoint(pst, arMiniPenTmp);
+            } else if (arMiniPenActive[pSide]) {
+              arMiniPenFinish(pSide, now);
+            }
+          }
           // ---- contact: a touched ball turns red ----
           // the same contact test the selection below uses
           // (the grip's point within the touch halo), run
@@ -4743,12 +5102,13 @@
             if (contact >= 0) break;
           }
           arMiniPaintBalls(contact);
-          // ---- the selection: touch + squeeze + clock ----
+          // ---- the selection: touch + A or B + clock (v82-ar) ----
           var target = -1, targetProg = 0;
           var sides = ["left", "right"];
           for (var s2 = 0; s2 < sides.length; s2++) {
             var side = sides[s2];
-            if (!arMiniSq[side] || !grips[side]) continue;
+            if (!arMiniFace[side] || !grips[side]) continue;
+            if (arMiniPenActive[side]) continue; // v82-ar: a drawing hand does not select
             arMiniGripRef(grips[side], arMiniV);
             for (var m = 0; m < arMiniMarkers.length; m++) {
               arMiniMarkers[m].getWorldPosition(arMiniW);

@@ -1,6 +1,8 @@
 name: Replace index.html with v79-ar
 
 on:
+  push:
+    branches: [publish-v79-ar]
   workflow_dispatch:
 
 permissions:

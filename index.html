@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v84-ar</p>
+        <p class="alt" id="buildTag">Version: v85-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1484,12 +1484,14 @@
       vrDestPlate.mesh.position.set(0, 0.315, -1.2);
       // v84-ar: the return-to-mini hold's own clock plate —
       // a small plate near the centre of the view, drawn
-      // by arReturnGestureTick (in tick) while both
-      // squeezes are held in full-scale AR, in the same
+      // by arReturnGestureTick (in tick) while the return
+      // hold accumulates in full-scale AR, in the same
       // canvas/clock style as the destination plate. Its
       // charging ring is also the diagnostic: if it never
       // appears on device, the page is not seeing the
-      // squeezes there at all.
+      // hold's input there at all. (v85-ar: the hold's
+      // input is the controllers' proximity now — see
+      // arReturnGestureTick.)
       var arReturnPlate = vrMakeTextPlate(0.30, 0.13, 1024, 256);
       arReturnPlate.mesh.position.set(0, 0.02, -1.2);
       // hands19: HAND DEBUG — a live diagnostics readout
@@ -4558,7 +4560,23 @@
          groups stay out, as before). (3) The mini can
          now be lowered until its floor rests on the real
          floor (arMiniMinViewY) instead of floating at
-         the old 0.25 m centre clamp. */
+         the old 0.25 m centre clamp.
+
+         v85-ar (Dec 19, Rodrigo's v84 test): ONE change.
+         The return-to-mini trigger is controller
+         PROXIMITY: the two squeezes were read two ways
+         (updateVR in v83, tick's gamepad read in v84) and
+         the Quest never showed the page either press —
+         the charging plate never even appeared — while
+         the controllers' poses arrive every frame (the
+         models render in his hands; the mini's drag and
+         manipulation read them), and what he physically
+         does is hold the two controllers together. So
+         arReturnGestureTick now watches the grips'
+         reference-frame distance (arMiniGripRef): within
+         0.12 m for the usual second, the mini returns.
+         The squeeze read is gone — proximity is the only
+         return trigger. Everything else is v84's. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -4623,8 +4641,10 @@
       var AR_MINI_SEL_MS = 10000; // v83-ar: the latched selection's window
       var arMiniSelPlate = null; // v83-ar: the name/clock plate above the latched ball (built with the markers)
       var arMiniDrag = null; // v83-ar: the left-squeeze drag snapshot, while the left squeeze alone is held
-      var arMiniReturnT0 = 0; // v83-ar: the full-scale two-squeeze return hold's start (see updateVR)
-      var arMiniReturnProg = 0; // v84-ar: the return hold's progress 0..1, drawn on arReturnPlate (v84-ar: the hold itself is read in tick now — see arReturnGestureTick)
+      var arMiniReturnT0 = 0; // v83-ar: the full-scale return hold's start (v85-ar: the hold is controller proximity now, read in tick — see arReturnGestureTick)
+      var arMiniReturnProg = 0; // v84-ar: the return hold's progress 0..1, drawn on arReturnPlate (the hold itself is read in tick — see arReturnGestureTick)
+      var AR_RETURN_NEAR_M = 0.12; // v85-ar: the return hold's proximity threshold — the two controllers held together, metres (reference frame)
+      var arReturnGripL = new THREE.Vector3(), arReturnGripR = new THREE.Vector3(); // v85-ar: the return hold's pose temps (arMiniGripRef targets)
       var arMiniGripL = new THREE.Vector3(), arMiniGripR = new THREE.Vector3();
       (function buildArMiniMarkers() {
         arMiniGroup = new THREE.Group();
@@ -4847,48 +4867,59 @@
         rig.rotation.set(0, arMiniYaw, 0);
         rig.scale.set(arMiniK, arMiniK, arMiniK);
       }
-      // v84-ar: the way BACK to the mini lab, read on
-      // tick's AR path. Both controllers' squeeze levels
-      // are read directly from the session's gamepads —
-      // the same buttons[1] level (vrTriggerDown) the
-      // mini pass reads — with no other consumer between
-      // the read and the timer: while both are down the
-      // hold accumulates, any release resets it, and at
-      // VR_PINCH_HOLD_MS the mini re-enters
-      // (arMiniEnter, the remembered placement). The
-      // clock plate by the centre of the view
-      // (arReturnPlate) shows the charge. Hand sources
-      // are skipped, exactly as in the mini pass — a
-      // pinch is not a squeeze. (Until v83 this hold was
-      // read inside updateVR's gamepad pass; on the
-      // Quest it never fired there, though the identical
-      // code fires in every headless run, direct and
-      // through the real tick loop — the v84 diagnostic
-      // measured the tick-driven hold firing at ~1.04 s.
-      // What differs on the device is only the live
-      // gamepad stream feeding that pass, so the read
-      // moved to the one AR path whose per-frame work
-      // the visitor can see working — the assertion that
-      // keeps the building and floor in their toggled
-      // state.)
+      // v85-ar: the way BACK to the mini lab, read on
+      // tick's AR path — by controller PROXIMITY, not by
+      // any button. (The hold was read by squeezes twice:
+      // inside updateVR in v83, and here in v84, directly
+      // from the session's gamepads. On Rodrigo's Quest
+      // neither path ever saw the two presses — in the
+      // v84 test the charging plate never even appeared —
+      // though the identical code fires in every headless
+      // run. What DOES reach the page every frame is the
+      // controllers' POSES: the controller models render
+      // in his hands, and the mini's own drag and
+      // two-grip manipulation already read those poses.
+      // And what he physically does, in both test videos,
+      // is bring the two controllers together and hold
+      // them touching.) So the trigger is the poses the
+      // page already tracks: the two grips'
+      // reference-frame positions — arMiniGripRef over
+      // the vrHands entries, the exact conversion the
+      // mini pass uses — staying within AR_RETURN_NEAR_M
+      // of each other. While they stay close the hold
+      // accumulates, parting resets it, and at
+      // VR_PINCH_HOLD_MS the mini re-enters (arMiniEnter,
+      // the remembered placement). The clock plate by
+      // the centre of the view (arReturnPlate) shows the
+      // charge. This is the ONLY return trigger: the
+      // squeeze read that stood here is removed.
       function arReturnGestureTick() {
         if (arMiniLive) {
           arMiniReturnT0 = 0; arMiniReturnProg = 0;
           if (arReturnPlate) arReturnPlate.mesh.visible = false;
           return;
         }
-        var dnL = false, dnR = false, seenL = false, seenR = false;
-        var session = renderer.xr.getSession();
-        if (session) {
-          for (var i = 0; i < session.inputSources.length; i++) {
-            var src = session.inputSources[i];
-            if (!src || src.hand || !src.gamepad) continue;
-            if (src.handedness === "left") { seenL = true; if (vrTriggerDown(src.gamepad)) dnL = true; }
-            else if (src.handedness === "right") { seenR = true; if (vrTriggerDown(src.gamepad)) dnR = true; }
-          }
+        var enL = null, enR = null;
+        for (var e = 0; e < vrHands.length; e++) {
+          var en = vrHands[e];
+          if (!en.grip) continue;
+          if (en.handedness === "left") enL = en;
+          else if (en.handedness === "right") enR = en;
+        }
+        var near = false;
+        if (enL && enR) {
+          // one consistent rig matrix for this pass's
+          // conversions, as the mini pass keeps
+          rig.updateMatrixWorld(true);
+          arMiniGripRef(enL, arReturnGripL);
+          arMiniGripRef(enR, arReturnGripR);
+          var rdx = arReturnGripR.x - arReturnGripL.x;
+          var rdy = arReturnGripR.y - arReturnGripL.y;
+          var rdz = arReturnGripR.z - arReturnGripL.z;
+          near = (rdx * rdx + rdy * rdy + rdz * rdz) <= AR_RETURN_NEAR_M * AR_RETURN_NEAR_M;
         }
         var now = performance.now();
-        if (seenL && seenR && dnL && dnR) {
+        if (near) {
           if (!arMiniReturnT0) { arMiniReturnT0 = now; arMiniReturnProg = 0; }
           else {
             arMiniReturnProg = (now - arMiniReturnT0) / VR_PINCH_HOLD_MS;
@@ -5674,14 +5705,13 @@
         var btnShow = btnShowPrev || btnShowNext;
         if (btnShow) { vrBtnDestTxt = btnShow.txt; vrBtnDestProg = btnShow.prog; }
         // v84-ar: the return-to-mini hold no longer lives
-        // in this pass — it is read on tick's AR path now
+        // in this pass — it is read on tick's AR path
         // (arReturnGestureTick, called from tick's
-        // arSessionLive assertion), which reads both
-        // controllers' squeezes directly. (The v83 copy
-        // here never fired on the Quest, though the same
-        // code fires in every headless run; the squeezes
-        // keep their ordinary grab job in this pass,
-        // exactly as before.)
+        // arSessionLive assertion). (v85-ar: the hold's
+        // trigger there is the controllers' proximity
+        // now, not any button; the squeezes keep their
+        // ordinary grab job in this pass, exactly as
+        // before.)
         // smooth turn: the right thumbstick rotates the rig
         // continuously — deflection sets the rate, up to ~1.9 rad/s
         // (about 110°/s) at full tilt — so turning feels like the
@@ -11094,7 +11124,8 @@
             for (var af = 0; af < arFloorMeshes.length; af++) arFloorMeshes[af].visible = arMiniLive ? (arLabFloorMeshes.indexOf(arFloorMeshes[af]) >= 0) : arBldgShown;
             apron.visible = false;
             // v84-ar: the return-to-mini hold is read here
-            // (see arReturnGestureTick)
+            // (see arReturnGestureTick; v85-ar: by
+            // controller proximity)
             arReturnGestureTick();
           }
 

@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v76-ar</p>
+        <p class="alt" id="buildTag">Version: v77-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -3748,6 +3748,8 @@
       var MODE = "idle"; // idle | walk | orbit
       var orbit = null;
       var shellGroup = null; // building shell meshes, hidden in Overview
+      var arMachineGroup = null; // v77-ar: the factory's injection machines, hidden in AR
+      var arFloorMeshes = []; // v77-ar: the lab floor mesh(es), hidden in AR
 
       var bldgTag = document.getElementById("bldgTag");
       var walkBtn = document.getElementById("walkBtn");
@@ -4145,6 +4147,24 @@
           // session's end listener below.
           vrHandSkinMat.visible = false;
           vrHandPalmMat.visible = false;
+          // v77-ar: in AR the lab's equipment stands in the
+          // visitor's real room, so the building around it goes
+          // away for the session — the warehouse shell (roof +
+          // tall perimeter walls, the group Overview already
+          // hides), the floor, and the factory's injection
+          // machines south of the lab. Each element's pre-AR
+          // visibility is saved here and restored by the
+          // session's end listener below, exactly like the
+          // background and the clear alpha above.
+          var savedShellVisible = shellGroup ? shellGroup.visible : true;
+          if (shellGroup) shellGroup.visible = false;
+          var savedMachineVisible = arMachineGroup ? arMachineGroup.visible : true;
+          if (arMachineGroup) arMachineGroup.visible = false;
+          var savedFloorVisible = [];
+          for (var fi = 0; fi < arFloorMeshes.length; fi++) {
+            savedFloorVisible.push(arFloorMeshes[fi].visible);
+            arFloorMeshes[fi].visible = false;
+          }
           // Spawn on the Lobby viewpoint (SPAWN), exactly as
           // enterVR places the rig; with local-floor the rig
           // stands on the floor (y = 0).
@@ -4155,6 +4175,13 @@
             renderer.setClearAlpha(savedClearAlpha);
             vrHandSkinMat.visible = true;
             vrHandPalmMat.visible = true;
+            // v77-ar: the building comes back exactly as it
+            // was before the session (see enterAR above)
+            if (shellGroup) shellGroup.visible = savedShellVisible;
+            if (arMachineGroup) arMachineGroup.visible = savedMachineVisible;
+            for (var fi = 0; fi < arFloorMeshes.length; fi++) {
+              arFloorMeshes[fi].visible = savedFloorVisible[fi];
+            }
             rig.position.set(0, 0, 0);
             rig.rotation.set(0, 0, 0);
             // leaving AR re-arms the buttons for the next press
@@ -8994,6 +9021,16 @@
               try {
                 var worldGroup = new THREE.Group();
                 shellGroup = new THREE.Group();
+                // v77-ar: the factory's injection machines get
+                // their own group (filled by the divert in the
+                // triangle loop below) so an AR session can hide
+                // them with the shell and the floor. The two row
+                // boxes are measured on the Dec_16 export: ten
+                // machines, five per row, in the warehouse south
+                // of the lab — machine parts and nothing else.
+                arMachineGroup = new THREE.Group();
+                var INJ_ROW_A = { minX: -46.2, maxX: 4.7, minY: -0.1, maxY: 2.7, minZ: 23.4, maxZ: 30.4 };
+                var INJ_ROW_B = { minX: -46.2, maxX: 4.7, minY: -0.1, maxY: 2.7, minZ: 37.6, maxZ: 44.6 };
                 var matsByName = {};
                 var dogTris = [];
                 var humPool = [];
@@ -9040,6 +9077,7 @@
                   // split the bucket's triangles: building shell into its
                   // own group (hidden in Overview), the lab into the world
                   var inP = [], inN = [], inU = [], shP = [], shN = [], shU = [];
+                  var mcP = [], mcN = [], mcU = [];
                   var tvLP = [], tvLN = [], tvLU = [], tvSP = [], tvSN = [], tvSU = [];
                   var triCount = g.pos.length / 9;
                   for (var t = 0; t < triCount; t++) {
@@ -9307,6 +9345,21 @@
                       for (var a6 = 0; a6 < 6; a6++) tvSU.push(g.uv[t * 6 + a6]);
                       continue;
                     }
+                    // v77-ar: the factory's injection machines
+                    // (see INJ_ROW_A / INJ_ROW_B above) are
+                    // collected into arMachineGroup instead of
+                    // the world/shell split, so enterAR can hide
+                    // them; the floor plane's own group is
+                    // excluded by name — its two footprint-wide
+                    // triangles must never land here. The
+                    // collider pass below reads g.pos directly
+                    // and is unaffected by this split.
+                    if (g.tri[t] !== "n.0000.0125" &&
+                        (triCentroidInBox(g.pos, t, INJ_ROW_A) || triCentroidInBox(g.pos, t, INJ_ROW_B))) {
+                      for (var a9 = 0; a9 < 9; a9++) { mcP.push(g.pos[t * 9 + a9]); mcN.push(g.nor[t * 9 + a9]); }
+                      for (var a6 = 0; a6 < 6; a6++) mcU.push(g.uv[t * 6 + a6]);
+                      continue;
+                    }
                     var toShell = !!parsed.shell[g.tri[t]];
                     var dP = toShell ? shP : inP, dN = toShell ? shN : inN, dU = toShell ? shU : inU;
                     for (var a9 = 0; a9 < 9; a9++) { dP.push(g.pos[t * 9 + a9]); dN.push(g.nor[t * 9 + a9]); }
@@ -9323,9 +9376,18 @@
                     mesh.castShadow = opacity > 0.5;
                     mesh.receiveShadow = true;
                     parent.add(mesh);
+                    return mesh;
                   }
-                  addMesh(inP, inN, inU, worldGroup);
+                  var worldMesh = addMesh(inP, inN, inU, worldGroup);
                   addMesh(shP, shN, shU, shellGroup);
+                  addMesh(mcP, mcN, mcU, arMachineGroup);
+                  // v77-ar: keep a handle on the floor mesh —
+                  // the Flat_ bucket carrying the floor finish
+                  // texture (the same test the colour deepening
+                  // above uses) — so enterAR can hide it and
+                  // the session's end listener can restore it.
+                  if (worldMesh && def.map === "7084fe91-2359-4d10-a3e7-e82735ecdce6.png" &&
+                      name.indexOf("Flat_") === 0) arFloorMeshes.push(worldMesh);
                   // hands26: the two variant TV screens (see
                   // the divert in the triangle loop above) —
                   // addMesh's treatment with a cloned material
@@ -9419,6 +9481,7 @@
                 });
                 scene.add(worldGroup);
                 scene.add(shellGroup);
+                scene.add(arMachineGroup);
                 buildDog(dogTris, matsByName);
                 dogTris = null;
                 var humStatic = buildHumanoid(humPool, matsByName);

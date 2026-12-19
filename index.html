@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v77-ar</p>
+        <p class="alt" id="buildTag">Version: v79-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -2615,7 +2615,7 @@
             // piece in reach the turn works exactly as before.
             // Guarded for the hand-module mock, which has no
             // stations to grab from.
-            var fistHolding = (typeof beltParts !== "undefined") ? vrHandGrabTick(en, now) : false;
+            var fistHolding = (typeof beltParts !== "undefined" && !arMiniLive) ? vrHandGrabTick(en, now) : false;
             // hands23: the fist is for grabbing first —
             // while a loose piece is within this hand's
             // grab reach, a pull is a reach for the piece,
@@ -2675,7 +2675,7 @@
             // (VR_FIST_PULL_GAIN 5, halved at Rodrigo's
             // word; the controller's DRAG_GAIN and its
             // drag are untouched).
-            if (en.fist && wrist && !fistHolding && !fistNearPiece) {
+            if (en.fist && wrist && !fistHolding && !fistNearPiece && !arMiniLive) {
               // this frame's palm heading, when the two
               // smoothed joints it needs exist — wrist ->
               // middle KNUCKLE (the long baseline: joint
@@ -2774,7 +2774,7 @@
           // a teleport on its way to a fist.
           if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && vrHandClosingFist(en)) { vrDbgLog(now, en.pinchT0 ? "pinch cancelled" : "pinch blocked", side, "middle, ring and pinky all curled - closing into a fist, not a pinch"); en.pinchT0 = 0; en.pinchGateBlock = true; }
           var holdP = 0;
-          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && !en.fist) {
+          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && !en.fist && !arMiniLive) {
             if (!en.pinchT0) { en.pinchT0 = now; vrDbgLog(now, "pinch start", side, "the destination plate starts counting down"); }
             holdP = (now - en.pinchT0) / VR_PINCH_HOLD_MS;
             // the viewpoint this hold jumps to (right pinch =
@@ -3750,6 +3750,8 @@
       var shellGroup = null; // building shell meshes, hidden in Overview
       var arMachineGroup = null; // v77-ar: the factory's injection machines, hidden in AR
       var arFloorMeshes = []; // v77-ar: the lab floor mesh(es), hidden in AR
+      var arSessionLive = false; // v78-ar: true while an AR session runs — the building stays off (see enterAR / tick)
+      var arMiniLive = false; // v79-ar: true while the AR session shows the mini lab (see the v79-ar section below)
 
       var bldgTag = document.getElementById("bldgTag");
       var walkBtn = document.getElementById("walkBtn");
@@ -3767,7 +3769,10 @@
         orbitBtn.setAttribute("aria-pressed", m === "orbit" ? "true" : "false");
         // the building shell comes off in Overview so the lab inside
         // reads from above; it comes back for walking and the start view
-        if (shellGroup) shellGroup.visible = m !== "orbit";
+        // v78-ar: while an AR session runs the shell stays off
+        // whatever the mode machinery says (outside AR the
+        // flag is false and this line is exactly as before)
+        if (shellGroup) shellGroup.visible = m !== "orbit" && !arSessionLive;
         bldgTag.textContent = m === "orbit" ? "Building: hidden" : "Building: shown";
         if (orbit) orbit.enabled = m === "orbit";
       }
@@ -4123,11 +4128,17 @@
         // session outright instead of entering at a fallback
         // height. "hit-test" and "anchors" are optional —
         // requested now so later AR work can use them; nothing
-        // in this build reads them yet.
+        // in this build reads them yet. v78-ar: "hand-tracking"
+        // joins them, OPTIONAL exactly as in VR — without it
+        // the Quest never creates hand input sources in an AR
+        // session, so putting the controllers down could never
+        // switch to hands (Rodrigo's v77-ar test); with it, the
+        // session-generic hand code below reads the AR hands
+        // exactly as it reads the VR ones.
         renderer.xr.setReferenceSpaceType("local-floor");
         navigator.xr.requestSession("immersive-ar", {
           requiredFeatures: ["local-floor"],
-          optionalFeatures: ["hit-test", "anchors"]
+          optionalFeatures: ["hit-test", "anchors", "hand-tracking"]
         }).then(function (session) {
           // Passthrough: no scene background and a zero clear
           // alpha — the compositor shows the real room behind
@@ -4137,16 +4148,15 @@
           var savedClearAlpha = renderer.getClearAlpha();
           scene.background = null;
           renderer.setClearAlpha(0);
-          // v76-ar: in passthrough the visitor's real hands are
-          // already visible — the drawn hands would render on
-          // top of them, so their two materials stop drawing
-          // for the length of the AR session. Material.visible
-          // only stops the render: the mesh.visible flags the
-          // grab and fist logic reads as "hand tracked" are
-          // untouched, and both materials are restored by the
-          // session's end listener below.
-          vrHandSkinMat.visible = false;
-          vrHandPalmMat.visible = false;
+          // v76-ar hid the drawn hands' two materials here
+          // (passthrough already shows the real hands); v78-ar
+          // (Rodrigo, Dec 19, 2026) reverses that: "A mão
+          // precisa aparecer" — the drawn hands stay visible
+          // in AR, and with hand-tracking now requested above
+          // they are driven by the real hands when the
+          // controllers are put down. The end listener below
+          // still restores both materials to visible, their
+          // pre-session state.
           // v77-ar: in AR the lab's equipment stands in the
           // visitor's real room, so the building around it goes
           // away for the session — the warehouse shell (roof +
@@ -4165,11 +4175,27 @@
             savedFloorVisible.push(arFloorMeshes[fi].visible);
             arFloorMeshes[fi].visible = false;
           }
-          // Spawn on the Lobby viewpoint (SPAWN), exactly as
-          // enterVR places the rig; with local-floor the rig
-          // stands on the floor (y = 0).
-          rig.position.set(SPAWN.x, 0, SPAWN.z);
-          rig.rotation.set(0, SPAWN.yaw, 0);
+          // v78-ar: the page's own ground sheet (the 500 x 500
+          // apron 0.55 m under the model, there so the desktop
+          // Overview never shows a void) is part of "o chão"
+          // from inside AR — off for the session, restored by
+          // the end listener like everything above. And the
+          // session flag goes on: setMode is gated on it and
+          // tick() re-asserts this whole hide set every frame
+          // while it is set, so the goToViewpoint spawn call
+          // below (whose mode machinery handed the shell back
+          // in v77-ar) cannot undo any of it.
+          var savedApronVisible = apron.visible;
+          apron.visible = false;
+          arSessionLive = true;
+          // v79-ar: the session opens on the mini lab (see
+          // arMiniEnter below) — the rig is scaled and placed
+          // so the whole lab stands as a miniature in the
+          // room, instead of the full-scale Lobby spawn
+          // v75-ar used. The placement is relative to the
+          // session's own origin (where the visitor starts),
+          // so it needs no head compensation.
+          arMiniEnter();
           session.addEventListener("end", function () {
             scene.background = savedBackground;
             renderer.setClearAlpha(savedClearAlpha);
@@ -4182,6 +4208,14 @@
             for (var fi = 0; fi < arFloorMeshes.length; fi++) {
               arFloorMeshes[fi].visible = savedFloorVisible[fi];
             }
+            // v78-ar: apron back, session flag off (see enterAR)
+            apron.visible = savedApronVisible;
+            arSessionLive = false;
+            // v79-ar: out of the mini lab, whatever state the
+            // session ended in — no markers, 1:1 scale
+            arMiniLive = false;
+            if (arMiniGroup) arMiniGroup.visible = false;
+            rig.scale.set(1, 1, 1);
             rig.position.set(0, 0, 0);
             rig.rotation.set(0, 0, 0);
             // leaving AR re-arms the buttons for the next press
@@ -4192,19 +4226,16 @@
           try { p = renderer.xr.setSession(session); } catch (e) { p = null; }
           if (p && p.then) {
             return p.then(function () {
-              // Presenting now: let the viewpoint machinery
-              // put the HEAD on the Lobby spot — the same
-              // head-offset compensation a pinch or A/B jump
-              // gets — instead of leaving the head wherever
-              // the visitor happens to stand in the room.
-              goToViewpoint(0, true);
+              // Presenting now: the mini lab is already
+              // placed (arMiniEnter, above) — nothing else to
+              // move; the visitor walks around it and
+              // pinches a marker to travel (updateArMini).
               showVrMsg(null);
             }, function (err) {
               try { session.end(); } catch (e) {}
               throw err;
             });
           }
-          goToViewpoint(0, true);
           showVrMsg(null);
         }).then(function () {}, failAR);
       }
@@ -4228,6 +4259,141 @@
         }).catch(function () { /* no AR here — button stays hidden */ });
       }
       checkArSupport();
+
+      /* ================= AR mini lab — v79-ar =================
+         Rodrigo (Dec 19, 2026): "Começa de cima. A pessoa
+         pode andar ao redor do mini lab e escolher para onde
+         se transportar." An AR session opens on the mini
+         lab: the whole lab as a tabletop miniature in the
+         real room, and a pinch on a viewpoint's marker pin
+         transports the visitor into the full-scale lab at
+         that viewpoint. The mechanism is the rig's scale:
+         at AR_MINI_K = 30 the lab block (78.65 m wide) reads
+         2.62 m across, and everything under the rig — the
+         camera, the controller grips, the rebuilt hands —
+         stays exactly life-size, because the view divides
+         the rig's transform back out. The mini lab's floor
+         rests at AR_MINI_TABLE (0.85 m — a table height the
+         visitor can walk around and reach across; the lab
+         block is only 19.75 m deep, 0.66 m as a miniature,
+         so every pin is within reach of an edge), its
+         centre AR_MINI_DIST ahead of where the session
+         started, turned with the Lobby spawn's facing. The
+         v78 rules hold throughout: shell, machines and
+         floor stay hidden — they are no part of the mini
+         lab either — and the drawn hands stay visible.
+
+         The pins: one sphere per viewpoint, floating at
+         world y 9 — at 1:30 that is 0.30 m over the mini
+         lab's floor, above its viewpoint. A pinch whose
+         point (the thumb-tip / index-tip midpoint, from
+         the hand pass's own joints) sits on a pin, held
+         for the pinch's own VR_PINCH_HOLD_MS, transports:
+         arMiniTransport returns the rig to 1:1 and calls
+         the existing goToViewpoint — the same placement
+         enterAR used for the Lobby spawn in v75-ar. The
+         targeted pin grows with the hold's progress.
+         While the mini lab is up, the hand pass's three
+         world effects are gated off (the !arMiniLive
+         conditions in updateVRRealHands: the pinch's own
+         next/previous jump, the fist grab, the fist
+         world-pull) and tick() runs the hand pass +
+         updateArMini instead of updateVR, so no stick
+         glide or A/B hold can move the rig either — a
+         pinch here chooses a destination, nothing else.
+         There is deliberately NO path back to the mini
+         lab in this build: Rodrigo specified the entry
+         and the transport, nothing more. */
+      var AR_MINI_K = 30;           // rig scale: the lab at 1:30
+      var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
+      var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
+      var AR_MINI_CENTRE = { x: -26.81, z: -3.90 }; // the Overview's lab centre
+      var arMiniGroup = null;
+      var arMiniMarkers = [];
+      var arMiniTarget = -1;
+      var arMiniT0 = 0;
+      var arMiniV = new THREE.Vector3();
+      var arMiniW = new THREE.Vector3();
+      (function buildArMiniMarkers() {
+        arMiniGroup = new THREE.Group();
+        arMiniGroup.visible = false;
+        for (var i = 0; i < VIEWPOINTS.length; i++) {
+          var pin = new THREE.Mesh(
+            new THREE.SphereGeometry(1.5, 20, 14),
+            new THREE.MeshStandardMaterial({ color: 0x2f7fd0, emissive: 0x1c4e80, roughness: 0.4, metalness: 0.0 })
+          );
+          pin.position.set(VIEWPOINTS[i].x, 9, VIEWPOINTS[i].z);
+          arMiniGroup.add(pin);
+          arMiniMarkers.push(pin);
+        }
+        scene.add(arMiniGroup);
+      })();
+      function arMiniEnter() {
+        arMiniLive = true;
+        arMiniTarget = -1;
+        arMiniT0 = 0;
+        if (arMiniGroup) arMiniGroup.visible = true;
+        var yaw = SPAWN.yaw;
+        // place the rig so the lab centre lands
+        // AR_MINI_DIST ahead of the session start with its
+        // floor at table height: the view of a world point
+        // P is R^-1 (P - T) / K, so solve for T with the
+        // centre's view = (0, AR_MINI_TABLE, -AR_MINI_DIST)
+        // — the same R(yaw) form applyViewpoint uses on
+        // the head offset, scaled by K.
+        var cs = Math.cos(yaw), sn = Math.sin(yaw);
+        var lx = 0, lz = -AR_MINI_DIST * AR_MINI_K;
+        rig.position.set(
+          AR_MINI_CENTRE.x - (lx * cs + lz * sn),
+          -AR_MINI_TABLE * AR_MINI_K,
+          AR_MINI_CENTRE.z - (-lx * sn + lz * cs)
+        );
+        rig.rotation.set(0, yaw, 0);
+        rig.scale.set(AR_MINI_K, AR_MINI_K, AR_MINI_K);
+      }
+      function arMiniTransport(i) {
+        arMiniLive = false;
+        arMiniTarget = -1;
+        arMiniT0 = 0;
+        if (arMiniGroup) arMiniGroup.visible = false;
+        // back to 1:1 BEFORE the placement call, so its
+        // head-offset compensation reads the world as usual
+        rig.scale.set(1, 1, 1);
+        rig.position.set(0, 0, 0);
+        rig.rotation.set(0, 0, 0);
+        goToViewpoint(i, true);
+      }
+      function updateArMini() {
+        if (!arMiniLive) return;
+        var now = performance.now();
+        var target = -1, best = 0.18; // metres, in view space
+        for (var i = 0; i < vrRealHands.length; i++) {
+          var en = vrRealHands[i];
+          if (!en.tracked || !en.pinching || en.fist) continue;
+          var tt = vrHandJoint(en, "thumb-tip"), it2 = vrHandJoint(en, "index-finger-tip");
+          if (!tt || !it2) continue;
+          // the pinch point, in the reference frame the
+          // hand pass's joints already live in (= rig-local,
+          // the same frame camera.position lives in)
+          arMiniV.copy(tt.position).add(it2.position).multiplyScalar(0.5);
+          for (var m = 0; m < arMiniMarkers.length; m++) {
+            arMiniMarkers[m].getWorldPosition(arMiniW);
+            rig.worldToLocal(arMiniW);
+            var d = arMiniW.distanceTo(arMiniV);
+            if (d <= best) { best = d; target = m; }
+          }
+        }
+        if (target !== arMiniTarget) { arMiniTarget = target; arMiniT0 = target >= 0 ? now : 0; }
+        var prog = 0;
+        if (arMiniTarget >= 0 && arMiniT0) {
+          prog = (now - arMiniT0) / VR_PINCH_HOLD_MS;
+          if (prog >= 1) { arMiniTransport(arMiniTarget); return; }
+        }
+        for (var m2 = 0; m2 < arMiniMarkers.length; m2++) {
+          var s = m2 === arMiniTarget ? 1 + 0.7 * Math.max(0, Math.min(1, prog)) : 1;
+          arMiniMarkers[m2].scale.set(s, s, s);
+        }
+      }
 
       // VR locomotion, run each frame while presenting. Collisions are
       // the desktop ones, simplified: the head's floor position is
@@ -9482,6 +9648,27 @@
                 scene.add(worldGroup);
                 scene.add(shellGroup);
                 scene.add(arMachineGroup);
+                // v78-ar: the floor is more than the one ground
+                // plane v77-ar collected by texture — the model
+                // also carries floor-level surfaces in other
+                // material buckets (measured on the built
+                // scene: the dark lab platform 23 x 15.5 m, the
+                // green zone 28.6 x 17.6 m, the Showroom slab
+                // and its three pads — six meshes besides the
+                // plane). Collect every worldGroup
+                // mesh that is wide and thin with its top at
+                // floor level into arFloorMeshes, so AR hides
+                // the whole floor. Anything with parts above
+                // 0.35 m fails the thinness test, so no
+                // equipment bucket can qualify.
+                worldGroup.updateMatrixWorld(true);
+                var arFb = new THREE.Box3();
+                worldGroup.traverse(function (o) {
+                  if (!o.isMesh || arFloorMeshes.indexOf(o) >= 0) return;
+                  arFb.setFromObject(o);
+                  var fsx = arFb.max.x - arFb.min.x, fsy = arFb.max.y - arFb.min.y, fsz = arFb.max.z - arFb.min.z;
+                  if ((fsx > 3 || fsz > 3) && fsy < 0.35 && arFb.max.y <= 0.12 && arFb.min.y >= -0.1) arFloorMeshes.push(o);
+                });
                 buildDog(dogTris, matsByName);
                 dogTris = null;
                 var humStatic = buildHumanoid(humPool, matsByName);
@@ -9788,8 +9975,35 @@
           // the session ends, so they never appear on screen
           updateVRHands();
 
+          // v78-ar: while an AR session runs, the building
+          // stays off — re-asserted here every frame, because a
+          // one-time hide in enterAR did not survive the Quest:
+          // the spawn's goToViewpoint runs the mode machinery
+          // (applyViewpoint -> setMode), which hands the shell
+          // back, and any later viewpoint jump does the same.
+          // The flag is only ever set inside enterAR, so VR
+          // and desktop frames skip this untouched.
+          if (arSessionLive) {
+            if (shellGroup) shellGroup.visible = false;
+            if (arMachineGroup) arMachineGroup.visible = false;
+            for (var af = 0; af < arFloorMeshes.length; af++) arFloorMeshes[af].visible = false;
+            apron.visible = false;
+          }
+
           if (renderer.xr.isPresenting) {
-            updateVR(dt);
+            // v79-ar: in the AR mini lab the visitor walks
+            // physically and pinches a marker to travel — the
+            // VR locomotion/button pass does not run; the hand
+            // pass (hand rendering + pinch state) and the mini
+            // pass run instead. arMiniLive is only ever set
+            // inside an AR session, so VR frames take the same
+            // updateVR path as always.
+            if (arMiniLive) {
+              updateVRRealHands(performance.now());
+              updateArMini();
+            } else {
+              updateVR(dt);
+            }
           } else if (MODE === "walk") {
             var f = 0, s = 0;
             if (keys["w"] || keys["ArrowUp"]) f += 1;

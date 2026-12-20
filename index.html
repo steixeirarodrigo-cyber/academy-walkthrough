@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v89-ar</p>
+        <p class="alt" id="buildTag">Version: v90-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1944,6 +1944,15 @@
             // yanking the view)
             fist: false, fistAnchored: false,
             fistAnchor: new THREE.Vector3(),
+            // v90-ar: the fist GRAB's own latch — the
+            // classifier's last GENUINE measurement
+            // (see updateVRRealHands), kept apart from
+            // en.fist, which is forced open whenever
+            // the hand is unseen. A held piece releases
+            // only when this latch measures an opening:
+            // "se a mao sair da visao nao assuma que a
+            // peca foi solta" (Rodrigo, Dec 20, 2026)
+            grabFist: false,
             // hands28: the fisted hand's palm heading (yaw)
             // on the previous pulled frame — the twist
             // turn's anchor; null while no pull is anchored
@@ -2584,6 +2593,12 @@
       // false whenever the hand is pinching or the visibility
       // gate fails, so a pinch, an unseen hand and an opened
       // hand all release through the same line.
+      // v90-ar: the release line reads en.grabFist now,
+      // not en.fist — an unseen hand (gate failed,
+      // tracking dropped) leaves the latch at its last
+      // measured state, so only a measured opening lets
+      // the piece go (Rodrigo: "se a mao sair da visao
+      // nao assuma que a peca foi solta").
       function vrHandGrabTick(en, now) {
         if (en.handedness !== "left" && en.handedness !== "right") return false;
         // hands17: while this side's controller is connected
@@ -2648,7 +2663,14 @@
         var held = vrHandFistHeld(en);
         if (en.fist) {
           if (!held && en.palm.visible && vrHandTryGrab(en, now)) held = vrHandFistHeld(en);
-        } else if (held) {
+        } else if (held && !en.grabFist) {
+          // v90-ar: en.fist is false here — but that
+          // alone is not an opening: it is also false
+          // for every unseen frame. The release needs
+          // the grab latch's measured open (en.grabFist
+          // stepped false by the classifier on a seen
+          // frame) — until then the hold stands, the
+          // piece keeping its held pose.
           vrHandReleaseFist(en, now, "fist opened");
           held = null;
         }
@@ -2679,6 +2701,10 @@
         // unit x/z scale, the VR palm frame — the
         // approved VR hand ("perfeita") is untouched.
         var arSeat = arSessionLive;
+        // v90-ar: the viewpoint mark latch's window —
+        // ~5 s with no pinch and the mark un-latches,
+        // wherever this pass runs
+        if (vpMarkSel >= 0 && now - vpMarkSelT0 > VP_MARK_HOLD_MS) vpMarkClear();
         // hands10: the destination label's text for this frame,
         // set by whichever hand is mid pinch-hold (below); the
         // plate at the top of the view shows it exactly while a
@@ -2717,11 +2743,19 @@
           if (trackedNow && en.frameJoints) en.space.visible = true;
           en.tracked = trackedNow;
           if (!trackedNow) { en.pinchT0 = 0; en.fist = false; en.fistAnchored = false; en.fistYawAnchor = null; en.gateSig = null; en.gateSame = 0;
-            // hands16: a hand that vanishes mid-hold lets its
-            // piece go where it is (the stations' own release
-            // paths settle it); guarded for the hand-module
-            // mock, which has no stations
-            if (typeof beltParts !== "undefined") vrHandReleaseFist(en, now, "hand tracking lost");
+            // hands16: a hand that vanishes mid-hold let its
+            // piece go where it was.
+            // v90-ar (Rodrigo, Dec 20, 2026): NOT anymore —
+            // "se a mao sair da visao nao assuma que a peca
+            // foi solta". A dropout is not an opening:
+            // nothing releases here, en.grabFist keeps the
+            // fist's last measured state, and the piece
+            // stays held (its pose frozen with the palm,
+            // which the grab tick only moves while the
+            // palm is visible) until the hand is seen
+            // again and a genuine opening is measured —
+            // the release lives in vrHandGrabTick, keyed
+            // on en.grabFist.
           }
           if (trackedNow) {
             // smoothed joint positions (visual only): a short
@@ -2922,10 +2956,32 @@
             // curls), so the hands4 stuck-latch case stays
             // impossible; the countdown below is suppressed
             // while the hand is a fist.
-            var fistNow = !gateOk ? false : vrHandFistState(en, en.fist);
+            // v90-ar: the measurement, when this frame
+            // can make one (tracked, gate passing), is
+            // stepped with the grab latch's memory too:
+            // after an unmeasured stretch — the gate
+            // failing, the hand out of view — en.fist
+            // was forced open, and judging a still-
+            // closed returning hand from it alone would
+            // use the ENTRY threshold and call it open.
+            // Either latch remembering a fist keeps the
+            // EXIT threshold, so "still fisted" reads as
+            // it should; and the measurement is the only
+            // thing that ever steps en.grabFist — an
+            // unmeasurable or unseen frame is not an
+            // opening (Rodrigo: a hand leaving the view
+            // has not let go).
+            var fistMeas = gateOk ? vrHandFistState(en, en.fist || en.grabFist) : null;
+            if (fistMeas !== null) en.grabFist = fistMeas;
+            var fistNow = !gateOk ? false : fistMeas;
             if (fistNow !== null) {
               en.fist = fistNow;
             }
+            // v90-ar: pointing at a viewpoint mark
+            // latches it red (full scale only — in the
+            // mini the balls own the hands, and the marks
+            // there are the miniature's floor)
+            if (!arMiniLive) vpMarkPointTest(en, gateOk, now);
             // hands18: a fist forming CANCELS any pinch
             // countdown this same closing hand started, and
             // latches the pinch blocked until a release is
@@ -3114,9 +3170,16 @@
             // the viewpoint this hold jumps to (right pinch =
             // next, left pinch = previous), named on the
             // plate for the whole countdown
-            var destIdx = side === "right" ?
+            // v90-ar: a latched viewpoint mark (pointed
+            // at, red, inside its 5 s window) is this
+            // hold's destination — the mini map's ball
+            // system at full scale. With NO mark latched
+            // the destination is exactly today's: right
+            // pinch = next, left pinch = previous ("fica
+            // como é hoje").
+            var destIdx = vpMarkSel >= 0 ? vpMarkSel : (side === "right" ?
               (currentViewpoint + 1) % VIEWPOINTS.length :
-              (currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length;
+              (currentViewpoint + VIEWPOINTS.length - 1) % VIEWPOINTS.length);
             if (holdP >= 1) {
               en.pinchFired = true;
               en.pinchT0 = 0;
@@ -3132,6 +3195,7 @@
               holdP = 1;
               destTxt = VIEWPOINTS[destIdx].name;
               destProg = 1;
+              vpMarkClear(); // v90-ar: the jump consumes the latch
               goToViewpoint(destIdx, true);
             } else {
               // hands10: while the hold counts down, the
@@ -3326,6 +3390,7 @@
          across it is sized to read from several metres away, not as
          a small floor detail. The geometry is a plain flat plane —
          no collider, nothing else in the scene changes. */
+      var vpMarkMeshes = []; // v90-ar: each viewpoint decal's meshes, in VIEWPOINTS order — {blue, red}: the red twin shows while the mark is latched (see vpMarkPaint)
       (function buildViewpointMarkers() {
         var S = 1024;
         var cv = document.createElement("canvas");
@@ -3375,6 +3440,25 @@
         var mat = new THREE.MeshBasicMaterial({
           map: tex, transparent: true, depthWrite: false, toneMapped: false
         });
+        // v90-ar: the same decal in red — the finished
+        // canvas redrawn through a source-in fill, so
+        // every painted pixel (the ring, the feet, the
+        // faint wash) keeps its own alpha and takes the
+        // red; a viewpoint mark a hand points at wears
+        // this copy (see the latch, below the builder)
+        var cvR = document.createElement("canvas");
+        cvR.width = cvR.height = S;
+        var ctxR = cvR.getContext("2d");
+        ctxR.drawImage(cv, 0, 0);
+        ctxR.globalCompositeOperation = "source-in";
+        ctxR.fillStyle = "#e02323";
+        ctxR.fillRect(0, 0, S, S);
+        var texR = new THREE.CanvasTexture(cvR);
+        texR.colorSpace = THREE.SRGBColorSpace;
+        texR.anisotropy = tex.anisotropy;
+        var matR = new THREE.MeshBasicMaterial({
+          map: texR, transparent: true, depthWrite: false, toneMapped: false
+        });
         VIEWPOINTS.forEach(function (vp) {
           // group yaw = the viewpoint's facing; inside it the plane
           // lies flat with its texture top (the toes) toward local
@@ -3386,9 +3470,116 @@
           m.rotation.x = -Math.PI / 2;
           m.renderOrder = 2;
           g.add(m);
+          // v90-ar: the red twin — hidden until a
+          // pointing hand latches this mark
+          var mr = new THREE.Mesh(geo, matR);
+          mr.rotation.x = -Math.PI / 2;
+          mr.renderOrder = 3;
+          mr.visible = false;
+          g.add(mr);
+          vpMarkMeshes.push({ blue: m, red: mr });
           scene.add(g);
         });
       })();
+
+      /* ================= viewpoint mark latch (v90-ar) =============
+         Rodrigo, Dec 20, 2026: "quando estiver andando
+         e apontar para uma marca de Viewpoint esta marca
+         vai ficar Vermelha e podemos pinçar o dedo para
+         ir para la... no mesmo sistema do Mini mapa."
+         While at full scale, POINTING a hand at one of
+         the seven foot-mark decals above latches that
+         mark RED for VP_MARK_HOLD_MS (~5 s — "segura por
+         uns 5 segundos; depois desmarca se a pessoa nao
+         pinçar"); a pinch-hold on the existing countdown
+         clock (the block in updateVRRealHands) while a
+         mark is latched jumps to THAT viewpoint; if the
+         window lapses with no pinch, the mark un-latches
+         (blue again). The boundaries he set: a pinch
+         with NO mark latched keeps today's behaviour
+         exactly (right = next, left = previous — "fica
+         como é hoje"); in the mini, a pinch with no
+         latched ball still goes nowhere, as today;
+         pointing at anything that is not a viewpoint
+         mark does nothing.
+
+         THE POINTING METHOD: the ray is the index
+         finger's own line — origin at the index
+         phalanx-proximal joint, direction toward the
+         index fingertip, both from the hand's live frame
+         joints (the reference frame the hand pass works
+         in). The hand must read as POINTING: tracked,
+         inside the visibility gate, not a fist, not
+         already pinching, and the index EXTENDED — its
+         straightness ratio (the fist classifier's own
+         measure, vrHandRatios) at least
+         VP_MARK_POINT_RATIO. The ray is met with the
+         floor plane at the decals' own height, carried
+         into the reference frame by the rig (the
+         conversion the mini's contact test uses); where
+         it lands within VP_MARK_RADIUS_M of a
+         viewpoint's centre — the decal is 1.7 m across —
+         that mark latches. Pointing is edge-triggered
+         like the mini's touch: the latch moves only
+         when the pointed mark CHANGES, and a live
+         latch's window runs from its own pointing, not
+         from a held ray. */
+      var VP_MARK_HOLD_MS = 5000; // v90-ar: the red window — "uns 5 segundos"
+      var VP_MARK_RADIUS_M = 0.85; // v90-ar: the decal's own radius (1.7 m across)
+      var VP_MARK_POINT_RATIO = 0.90; // v90-ar: the index reads extended — an open finger sits ~1.0, a curled one well under
+      var vpMarkSel = -1; // v90-ar: the latched viewpoint's index, -1 for none
+      var vpMarkSelT0 = 0; // v90-ar: when the latch opened (the hand pass's clock)
+      var vpMarkOrg = new THREE.Vector3(), vpMarkDir = new THREE.Vector3(), vpMarkCtr = new THREE.Vector3();
+      function vpMarkPaint() {
+        for (var i = 0; i < vpMarkMeshes.length; i++) {
+          vpMarkMeshes[i].red.visible = (i === vpMarkSel);
+          vpMarkMeshes[i].blue.visible = (i !== vpMarkSel);
+        }
+      }
+      function vpMarkLatch(idx, now) {
+        if (idx !== vpMarkSel) { vpMarkSel = idx; vpMarkPaint(); }
+        vpMarkSelT0 = now;
+      }
+      function vpMarkClear() {
+        if (vpMarkSel < 0) return;
+        vpMarkSel = -1; vpMarkSelT0 = 0;
+        vpMarkPaint();
+      }
+      // one hand's pointing test for this frame; called
+      // from updateVRRealHands with the frame's settled
+      // gate/fist state, full scale only
+      function vpMarkPointTest(en, gateOk, now) {
+        if (!gateOk || en.fist || en.pinching) return;
+        if (!en.frameJoints) return;
+        var prox = en.frameJoints["index-finger-phalanx-proximal"], tip = en.frameJoints["index-finger-tip"];
+        if (!prox || !tip) return;
+        var ratios = vrHandRatios(en);
+        if (!ratios || ratios.ratios["index-finger"] < VP_MARK_POINT_RATIO) return;
+        vpMarkOrg.copy(prox.position);
+        vpMarkDir.copy(tip.position).sub(prox.position);
+        var dl = vpMarkDir.length();
+        if (dl < 1e-6) return;
+        vpMarkDir.multiplyScalar(1 / dl);
+        if (vpMarkDir.y > -0.05) return; // the ray must travel toward the floor
+        // the floor plane in this frame, at the decals'
+        // own height — the first decal's centre carried
+        // by the rig (the floor is level and the rig
+        // never tilts, so every centre shares this y)
+        vpMarkCtr.set(VIEWPOINTS[0].x, 0.02, VIEWPOINTS[0].z);
+        rig.worldToLocal(vpMarkCtr);
+        var t = (vpMarkCtr.y - vpMarkOrg.y) / vpMarkDir.y;
+        if (!(t > 0) || t > 9) return;
+        var hx = vpMarkOrg.x + vpMarkDir.x * t, hz = vpMarkOrg.z + vpMarkDir.z * t;
+        var best = -1, bestD = VP_MARK_RADIUS_M;
+        for (var vi = 0; vi < VIEWPOINTS.length; vi++) {
+          vpMarkCtr.set(VIEWPOINTS[vi].x, 0.02, VIEWPOINTS[vi].z);
+          rig.worldToLocal(vpMarkCtr);
+          var ddx = hx - vpMarkCtr.x, ddz = hz - vpMarkCtr.z;
+          var dd = Math.sqrt(ddx * ddx + ddz * ddz);
+          if (dd < bestD) { bestD = dd; best = vi; }
+        }
+        if (best >= 0 && best !== vpMarkSel) vpMarkLatch(best, now);
+      }
 
       /* ================= the robot dog ===============================
          The yellow quadruped (Spot class) stands at about X -6.29,
@@ -4901,7 +5092,39 @@
          factor like the ring, the 4:1 name plates
          unchanged. v88's thick hand and palms test
          are untouched. Everything else is
-         v88's. */
+         v88's.
+
+         v90-ar (Dec 20, Rodrigo's v89 test): three
+         things, all hand work. (1) THE MINI MOVES
+         BY TWO FISTS: in the mini lab, both hands
+         closed into fists together manipulate the
+         miniature exactly as the two controller
+         grips do — midpoint carries, spread zooms,
+         twist yaws (never tilts); one fist alone
+         does nothing; the controllers keep
+         precedence. (2) A HELD PIECE SURVIVES THE
+         HAND LEAVING THE VIEW: "se a mao sair da
+         visao nao assuma que a peca foi solta" —
+         the grab keeps its own latch (en.grabFist),
+         stepped only by genuine classifier
+         measurements, so a tracking dropout or an
+         unseen hand is never read as an opening,
+         and the release fires only on a measured
+         fist opening past the exit threshold.
+         (3) POINT AT A VIEWPOINT MARK, PINCH TO
+         GO: at full scale, pointing at one of the
+         seven viewpoint foot-mark decals latches
+         it RED for ~5 s (the mini map's ball
+         system, at full scale); a pinch-hold on
+         the existing clock while a mark is latched
+         jumps to THAT viewpoint; 5 s without a
+         pinch un-latches. A pinch with no mark
+         latched is exactly today's (next/previous
+         — "fica como é hoje"); in the mini a pinch
+         with no latched ball still goes nowhere;
+         pointing anywhere else does nothing. The
+         decals gain a red twin each, shown while
+         latched. Everything else is v89's. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -4978,6 +5201,7 @@
       var arReturnGripL = new THREE.Vector3(), arReturnGripR = new THREE.Vector3(); // v85-ar: the return hold's pose temps (arMiniGripRef targets)
       var arReturnFaceQ = new THREE.Quaternion(), arReturnParentQ = new THREE.Quaternion(); // v86-ar: the return plate's billboard temps (the camera's and the parent's world quaternions)
       var arMiniGripL = new THREE.Vector3(), arMiniGripR = new THREE.Vector3();
+      var arMiniFistL = new THREE.Vector3(), arMiniFistR = new THREE.Vector3(); // v90-ar: the two fists' points, while the hands drive the manipulation
       var arHandPt = new THREE.Vector3(); // v87-ar: the mini hand-touch palm-centre test point (reference frame)
       (function buildArMiniMarkers() {
         arMiniGroup = new THREE.Group();
@@ -5140,6 +5364,7 @@
         // latch and no return hold in progress
         arMiniDrag = null;
         arMiniSel = -1; arMiniSelT0 = 0; arMiniCountT0 = 0; arMiniPrevContact = -1;
+        vpMarkClear(); // v90-ar: a full-scale mark latch does not follow the visitor into the mini
         arMiniReturnT0 = 0;
         if (arMiniSelPlate) arMiniSelPlate.mesh.visible = false;
         // v84-ar: the return hold's clock starts clean too
@@ -5498,6 +5723,22 @@
         entry.grip.getWorldPosition(out);
         return rig.worldToLocal(out);
       }
+      // v90-ar: a fist's point for the manipulation —
+      // the palm centre (wrist -> middle metacarpal,
+      // halfway: the bare hand's grip point, the one
+      // the v87 hand touch used), read from the frame
+      // joints in the reference frame the manipulation
+      // works in — the frame the grip conversion above
+      // lands its points in, and the one the hand
+      // touch reads its fingertip in. False when the
+      // joints it needs are not there this frame.
+      function arMiniFistPoint(en, out) {
+        if (!en || !en.frameJoints) return false;
+        var wJ = en.frameJoints["wrist"], mJ = en.frameJoints["middle-finger-metacarpal"];
+        if (!wJ || !mJ) return false;
+        out.copy(wJ.position).add(mJ.position).multiplyScalar(0.5);
+        return true;
+      }
       function arMiniWrapPi(a) {
         while (a > Math.PI) a -= Math.PI * 2;
         while (a < -Math.PI) a += Math.PI * 2;
@@ -5544,6 +5785,11 @@
       // A/B countdown on the same clock. The two-squeeze
       // manipulation, the left-squeeze drag and the pen
       // stay controller-only.
+      // v90-ar: the manipulation is the hands' too —
+      // both fists closed together drive the very same
+      // branch (above). The drag and the pen stay
+      // controller-only, and one fist alone does
+      // nothing.
       // v81-ar: a ball a controller touches turns RED
       // (contact is computed with no squeeze held, so the
       // visitor sees the touch register before committing
@@ -5724,11 +5970,34 @@
           if (en2.grip && (en2.handedness === "left" || en2.handedness === "right")) grips[en2.handedness] = en2;
         }
         var both = arMiniSq.left && arMiniSq.right && grips.left && grips.right;
-        if (both) {
+        // v90-ar (Rodrigo, Dec 20, 2026): the same
+        // manipulation by HAND — both fists closed
+        // together ("as maos com os punhos fechados
+        // movem, giram e fazem zoom no mapa... só com
+        // as duas maos"). The fist state is the page's
+        // own (en.fist, the grab classifier's, settled
+        // by the hand pass), the points are the palm
+        // centres (arMiniFistPoint). ONE fist alone
+        // does nothing: bothFists needs the pair, and
+        // the drag below stays the left squeeze's.
+        // The controllers keep precedence — both is
+        // tested first, exactly as before.
+        var bothFists = false;
+        if (!both) {
+          var fenL = vrRealHandsBySide["left"], fenR = vrRealHandsBySide["right"];
+          if (fenL && fenR && fenL.tracked && fenR.tracked && fenL.fist && fenR.fist &&
+              arMiniFistPoint(fenL, arMiniFistL) && arMiniFistPoint(fenR, arMiniFistR)) bothFists = true;
+        }
+        if (both || bothFists) {
           // ---- the two-grip manipulation ----
           arMiniPaintBalls(-1);
-          arMiniGripRef(grips.left, arMiniGripL);
-          arMiniGripRef(grips.right, arMiniGripR);
+          if (both) {
+            arMiniGripRef(grips.left, arMiniGripL);
+            arMiniGripRef(grips.right, arMiniGripR);
+          } else {
+            arMiniGripL.copy(arMiniFistL);
+            arMiniGripR.copy(arMiniFistR);
+          }
           var midX = (arMiniGripL.x + arMiniGripR.x) / 2;
           var midY = (arMiniGripL.y + arMiniGripR.y) / 2;
           var midZ = (arMiniGripL.z + arMiniGripR.z) / 2;

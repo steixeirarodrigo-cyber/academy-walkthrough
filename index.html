@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v92-ar</p>
+        <p class="alt" id="buildTag">Version: v93-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -3544,28 +3544,34 @@
          fired on the natural point and the latch came
          slowly or never. Per finger there is no
          fight: a full fist fails the index, an open
-         hand fails the curls. The line is met with
-         the floor plane at the decals' own height,
+         hand fails the curls. The centres are
          carried into the reference frame by the rig
          (the conversion the mini's contact test
          uses), and the pointed mark is the viewpoint
          NEAREST THE LINE ("pode afrouxar para o
          Viewpoint mais perto desta linha"): each
-         centre's distance to the line itself,
-         inside the one generous bound
-         VP_MARK_LINE_MAX_M — the perpendicular
-         distance within it, and the centre's foot
-         on the line within the same bound of where
-         the line lands, so a centre far ahead or
-         behind on the line's extension cannot win
-         and sighting at open floor far from every
-         viewpoint latches nothing. Pointing is
+         centre's perpendicular distance to the line
+         itself, inside the one generous bound
+         VP_MARK_LINE_MAX_M. v93-ar: THE LINE ALONE
+         IS THE TEST — v92 also met the line with
+         the floor plane and kept the winner's foot
+         near the landing, but a far mark is sighted
+         with a nearly level line (the hand high,
+         the fingertip covering the mark), which
+         meets the floor tens of metres out or not
+         at all, so the far marks never lit. No
+         descent is demanded and no landing is
+         computed: the centre nearest the line,
+         ahead of the eye, inside the bound, wins
+         at any range — and sighting at open space
+         with every centre outside the bound still
+         latches nothing. Pointing is
          edge-triggered like the mini's touch: the
          latch moves only when the pointed mark
          CHANGES, and a live latch's window runs
          from its own pointing, not from a held ray. */
       var VP_MARK_HOLD_MS = 5000; // v90-ar: the red window — "uns 5 segundos"
-      var VP_MARK_LINE_MAX_M = 2.0; // v92-ar: how far a viewpoint's centre may sit from the sight line — perpendicular distance, and the same bound along the line from where it lands — and still be the pointed one. Generous on purpose ("é para ser bem mais fácil"); the seven centres are >= 7.66 m apart, so at most one can ever be inside it and the nearest is unambiguous
+      var VP_MARK_LINE_MAX_M = 2.0; // v93-ar: how far a viewpoint's centre may sit from the sight line — perpendicular distance only, at any range — and still be the pointed one. Generous on purpose ("é para ser bem mais fácil"); the seven centres are >= 7.66 m apart, so the nearest inside it is unambiguous. (v92 also kept the winner's foot within this bound of the line's floor landing; v93 dropped that with the floor meeting itself — a level sight line at a far mark lands metres past it, which is exactly why the far marks never lit.)
       var VP_MARK_INDEX_RATIO = 0.72; // v92-ar: the index reads EXTENDED by its own ratio — a straight index ~1.0, a drooping one ~0.82 (the arc measure is stiff: even a 35-degree bend reads ~0.96), a curled one ~0.3-0.5; v90's single 0.90 failed the droop
       var VP_MARK_CURL_RATIO = 0.78; // v92-ar: the other three fingers read CURLED under this ratio — folded onto the palm ~0.3-0.6, relaxed ~0.93, open ~1.0
       var vpMarkSel = -1; // v90-ar: the latched viewpoint's index, -1 for none
@@ -3633,34 +3639,44 @@
         var dl = vpMarkDir.length();
         if (dl < 1e-6) return;
         vpMarkDir.multiplyScalar(1 / dl);
-        if (vpMarkDir.y > -0.05) return; // the sight line must travel toward the floor
-        // the floor plane in this frame, at the decals'
-        // own height — the first decal's centre carried
-        // by the rig (the floor is level and the rig
-        // never tilts, so every centre shares this y)
-        vpMarkCtr.set(VIEWPOINTS[0].x, 0.02, VIEWPOINTS[0].z);
-        rig.worldToLocal(vpMarkCtr);
-        var t = (vpMarkCtr.y - vpMarkOrg.y) / vpMarkDir.y;
-        if (!(t > 0) || t > 9) return;
+        // v93-ar: THE LINE ALONE IS THE TEST. v92
+        // rejected a line that did not descend
+        // (dir.y > -0.05), met the line with the
+        // floor plane (0 < t <= 9) and kept the
+        // winner's foot within the bound of that
+        // landing — and a FAR mark is sighted with
+        // a nearly level line (the hand held high,
+        // the fingertip covering the mark), which
+        // fails all three, so the far marks never
+        // lit on the Quest. All three conditions
+        // are gone: no descent is demanded, no
+        // landing is computed, and there is no
+        // range cap along the line.
         // the pointed mark is the one NEAREST THE
         // LINE (Rodrigo: "pode afrouxar para o
         // Viewpoint mais perto desta linha"): each
         // centre's perpendicular distance to the
-        // sight line, with the centre's foot on the
-        // line kept within the same generous bound
-        // of where the line lands — so a centre far
-        // ahead or behind on the line's extension
-        // cannot win, and sighting down a corridor
-        // at open floor latches nothing. The centres
-        // are >= 7.66 m apart, so at most one can
-        // ever be inside the bound.
+        // sight line, the centre ahead of the eye
+        // (s > 0), the nearest inside the one
+        // generous bound wins — at any range. The
+        // bound still says no to open space: a
+        // sight line passing more than
+        // VP_MARK_LINE_MAX_M from every centre
+        // latches nothing. Sighted exactly, a
+        // centre's perpendicular distance is ~0 at
+        // any range; a +-3 cm fingertip jitter on
+        // a ~0.45 m eye-to-tip lever costs only
+        // ~0.5 m of it at 7 m, and the level line
+        // over a far floor centre passes within
+        // roughly the eye's own height of it
+        // (~1.5-1.6 m) — both inside the bound.
         var best = -1, bestD = VP_MARK_LINE_MAX_M;
         for (var vi = 0; vi < VIEWPOINTS.length; vi++) {
           vpMarkCtr.set(VIEWPOINTS[vi].x, 0.02, VIEWPOINTS[vi].z);
           rig.worldToLocal(vpMarkCtr);
           vpMarkRel.copy(vpMarkCtr).sub(vpMarkOrg);
           var s = vpMarkRel.dot(vpMarkDir);
-          if (s <= 0 || Math.abs(s - t) > VP_MARK_LINE_MAX_M) continue;
+          if (s <= 0) continue;
           vpMarkPerp.copy(vpMarkRel).addScaledVector(vpMarkDir, -s);
           var dd = vpMarkPerp.length();
           if (dd < bestD) { bestD = dd; best = vi; }
@@ -5244,7 +5260,23 @@
          pen competed with the mini's ball pointing
          ("o escrever esta competindo com o apontar
          para a bolinha") and stays out. Everything
-         else is v90's. */
+         else is v90's.
+
+         v93-ar (Dec 20, Rodrigo's v92 test): the FAR
+         marks did not light. A far floor mark is
+         sighted with a nearly LEVEL eye line, and
+         v92's latch test demanded the line descend
+         to the floor — the descent check, the floor
+         meeting (0 < t <= 9) and the foot-near-the-
+         landing condition each failed it, so a
+         distant viewpoint could never latch. All
+         three are GONE: the test is the line alone —
+         while the point pose holds, the viewpoint
+         whose centre sits nearest the eye-through-
+         fingertip line (ahead of the eye, inside
+         the same generous perpendicular bound,
+         VP_MARK_LINE_MAX_M = 2.0) wins, at any
+         range. Nothing else changes. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres

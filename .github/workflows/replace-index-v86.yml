@@ -1,0 +1,26 @@
+name: Replace index with v86-ar
+
+on:
+  push:
+    branches: [publish-v86-ar]
+
+permissions:
+  contents: write
+
+jobs:
+  replace-index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: publish-v86-ar
+      - name: Replace index.html with v86-ar
+        run: |
+          if [ -f academy-walkthrough-novo-v86-ar.html ]; then
+            git rm index.html
+            git mv academy-walkthrough-novo-v86-ar.html index.html
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git commit -m "Replace index.html with v86-ar"
+            git push
+          fi

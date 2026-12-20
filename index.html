@@ -170,16 +170,6 @@
       #vrBtnCard:focus-visible { outline: 2px solid #7db8ec; outline-offset: 2px; }
       #vrBtnCard svg { width: 19px; height: 19px; flex: none; }
       body.vr-ok #vrBtnCard { display: inline-flex; }
-      /* v88-ar: the card's entry button is the VR/AR
-         toggle now — it also shows when only AR is
-         offered (offering AR, the toggle's effective
-         next mode), and it carries both modes' icons:
-         data-next says which one shows */
-      body.ar-ok #vrBtnCard { display: inline-flex; }
-      #vrBtnCard .ic-ar, #vrBtn .ic-ar { display: none; }
-      #vrBtnCard[data-next="ar"] .ic-vr, #vrBtn[data-next="ar"] .ic-vr { display: none; }
-      #vrBtnCard[data-next="ar"] .ic-ar, #vrBtn[data-next="ar"] .ic-ar { display: block; }
-      #vrBtn svg { width: 19px; height: 19px; flex: none; }
       /* Enter AR (v75-ar): shown only when the browser offers
          immersive-ar (body.ar-ok is set by the script after
          isSessionSupported, the same way as vr-ok) */
@@ -194,14 +184,9 @@
       #arBtnCard:hover { background: rgba(47, 127, 208, 0.18); }
       #arBtnCard:focus-visible { outline: 2px solid #7db8ec; outline-offset: 2px; }
       #arBtnCard svg { width: 19px; height: 19px; flex: none; }
-      /* v88-ar: the separate Enter AR card button is
-         retired — the one toggle button above swaps
-         between VR and AR, so this button never shows
-         (its element and binding stay in the page) */
-      body.ar-ok #arBtnCard { display: none; }
+      body.ar-ok #arBtnCard { display: inline-flex; }
       #vrBtn { display: none; }
       body.vr-ok #vrBtn { display: inline-flex; }
-      body.ar-ok #vrBtn { display: inline-flex; } /* v88-ar: the bar's copy of the toggle shows for AR-only devices too */
       #vrBtnCard, #vrBtn { touch-action: manipulation; }
       #vrNote { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: #f2cd9e; text-align: center; }
       /* VR attempt feedback: hidden until Enter VR is pressed; shows
@@ -351,17 +336,16 @@
           </ul>
         </details>
         <button id="startBtn" type="button">Start walking</button>
-        <button id="vrBtnCard" type="button" data-next="vr">
-          <svg class="ic-vr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
-          <svg class="ic-ar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="3.2"/></svg>
-          <span class="xrLbl">Enter VR</span>
+        <button id="vrBtnCard" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
+          Enter VR
         </button>
         <button id="arBtnCard" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="3.2"/></svg>
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v88-ar</p>
+        <p class="alt" id="buildTag">Version: v89-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -394,10 +378,9 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3"/><path d="M3 4v5h5"/></svg>
         <span class="lbl-long">Back to</span> start
       </button>
-      <button id="vrBtn" type="button" data-next="vr">
-        <svg class="ic-vr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
-        <svg class="ic-ar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="3.2"/></svg>
-        <span class="xrLbl">Enter VR</span>
+      <button id="vrBtn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
+        Enter VR
       </button>
     </nav>
 
@@ -1514,14 +1497,41 @@
             var fs = Math.floor(H * 0.42);
             g.font = "600 " + fs + "px system-ui, 'Segoe UI', Roboto, sans-serif";
             var tw = g.measureText(text).width, maxW = W - tx0 - 48;
-            if (tw > maxW) {
-              fs = Math.max(20, Math.floor(fs * maxW / tw));
+            // v89-ar (Rodrigo, Dec 20, 2026): the text
+            // takes the ring's own aspect correction —
+            // "a letra Mini no reloginho nao segue o
+            // mesmo padrao. Esta um pouco espremida".
+            // v86 widened the RING by the plate's
+            // aspect factor, but the text beside it was
+            // still drawn raw: the shared canvas is
+            // 4:1, the name plates are 4:1 (their
+            // factor is exactly 1, letters true), the
+            // return plate is 0.30 x 0.13 — so its
+            // letters rendered squeezed to ~58% of
+            // their true width. The fit check counts
+            // the widened width, and the fill draws
+            // scaled about the text's own centre; at
+            // factor 1 the drawing is the old one,
+            // unchanged.
+            var rkT = (P.mesh.geometry.parameters.height * W) / (P.mesh.geometry.parameters.width * H);
+            if (Math.abs(rkT - 1) < 1e-9) rkT = 1;
+            if (tw * rkT > maxW) {
+              fs = Math.max(20, Math.floor(fs * maxW / (tw * rkT)));
               g.font = "600 " + fs + "px system-ui, 'Segoe UI', Roboto, sans-serif";
+              tw = g.measureText(text).width;
             }
             g.fillStyle = "#eaf2f8";
             g.textAlign = "center";
             g.textBaseline = "middle";
-            g.fillText(text, tx0 + (W - tx0) / 2, H / 2 + 2);
+            if (rkT !== 1) {
+              g.save();
+              g.translate(tx0 + (W - tx0) / 2, H / 2 + 2);
+              g.scale(rkT, 1);
+              g.fillText(text, 0, 0);
+              g.restore();
+            } else {
+              g.fillText(text, tx0 + (W - tx0) / 2, H / 2 + 2);
+            }
             P.tx.needsUpdate = true;
           }
         }
@@ -4077,7 +4087,7 @@
       var arFloorMeshes = []; // v77-ar: the lab floor mesh(es), hidden in AR
       var arLabFloorMeshes = []; // v81-ar: the floor meshes that lie under the lab itself — the only floor the AR mini lab shows (see finishBuild)
       var arSessionLive = false; // v78-ar: true while an AR session runs — the building stays off (see enterAR / tick)
-      var arBldgShown = false; // v81-ar: full-scale AR only — the visitor's building+floor toggle (left stick click, see updateVR); AR always opens with both hidden
+      var arBldgShown = false; // v81-ar: full-scale AR only — the visitor's building+floor toggle (left stick click, see updateVR); the session opens on the mini with both hidden, and a transport to full scale turns them on (v89-ar)
       var arBldgClickPrev = false; // v81-ar: the left stick click's previous level, for edge detection like the right stick's own toggle
       var arMiniLive = false; // v79-ar: true while the AR session shows the mini lab (see the v79-ar section below)
 
@@ -4308,70 +4318,6 @@
       var vrMsg = document.getElementById("vrMsg");
       var vrNote = document.getElementById("vrNote");
       var vrBusy = false;
-      // v88-ar: ONE entry toggles VR <-> AR (Rodrigo,
-      // Dec 20, 2026: "Mesma rotina. Aperta e troca
-      // entre VR / AR"). The initial default is VR:
-      // xrNextMode starts at "vr", and the moment a
-      // session of one mode is presenting, the toggle
-      // offers the OTHER mode (xrServed, called on
-      // each entry's success path) — the same press,
-      // the same routine, alternating. xrSupported is
-      // filled in by the two isSessionSupported checks
-      // (VR's below, checkArSupport in the AR section);
-      // on a device offering only one mode the toggle
-      // simply offers that mode (xrEffectiveNext).
-      var xrSupported = { vr: false, ar: false };
-      var xrNextMode = "vr";
-      var xrPendingSwitch = false;
-      var xrLastToggleAt = 0;
-      function xrEffectiveNext() {
-        if (xrNextMode === "vr" && !xrSupported.vr && xrSupported.ar) return "ar";
-        if (xrNextMode === "ar" && !xrSupported.ar && xrSupported.vr) return "vr";
-        return xrNextMode;
-      }
-      function xrRefreshToggle() {
-        var next = xrEffectiveNext();
-        var lbl = next === "ar" ? "Enter AR" : "Enter VR";
-        var btns = [vrBtn, vrBtnCard];
-        for (var bi = 0; bi < btns.length; bi++) {
-          var b = btns[bi];
-          if (!b) continue;
-          b.setAttribute("data-next", next);
-          var s = b.querySelector(".xrLbl");
-          if (s) s.textContent = lbl;
-        }
-      }
-      // a session of `mode` is presenting: the toggle
-      // now offers the other mode
-      function xrServed(mode) {
-        xrNextMode = mode === "vr" ? "ar" : "vr";
-        xrRefreshToggle();
-      }
-      // The toggle press. WebXR allows ONE immersive
-      // session at a time, so a press that lands while
-      // the other mode is live ends that session and
-      // lets its end listener start the offered mode
-      // (xrPendingSwitch) — end first, then start,
-      // underneath the same press. The 600 ms debounce
-      // keeps the click that trails a pointerdown (the
-      // buttons bind both, the established pattern)
-      // from reading as a second press; the chained
-      // call from an end listener passes `chained` and
-      // skips it.
-      function enterXR(chained) {
-        if (!navigator.xr) return;
-        var now = performance.now();
-        if (!chained && now - xrLastToggleAt < 600) return;
-        xrLastToggleAt = now;
-        var sess = null;
-        try { sess = renderer.xr.getSession(); } catch (e) { sess = null; }
-        if (sess && renderer.xr.isPresenting) {
-          xrPendingSwitch = true;
-          try { sess.end(); } catch (e) { xrPendingSwitch = false; }
-          return;
-        }
-        if (xrEffectiveNext() === "ar") enterAR(); else enterVR();
-      }
       function showVrMsg(text) {
         if (!vrMsg) return;
         if (text) { vrMsg.textContent = text; vrMsg.classList.add("show"); }
@@ -4428,21 +4374,15 @@
               // leaving VR re-arms the buttons for the next press
               vrBusy = false;
               showVrMsg(null);
-              // v88-ar: a toggle press during the
-              // session asked for the other mode — now
-              // that this session is fully ended, start
-              // it (see enterXR)
-              if (xrPendingSwitch) { xrPendingSwitch = false; enterXR(true); }
             });
             var p = null;
             try { p = renderer.xr.setSession(session); } catch (e) { p = null; }
             if (p && p.then) {
-              return p.then(function () { xrServed("vr"); showVrMsg(null); }, function (err) {
+              return p.then(function () { showVrMsg(null); }, function (err) {
                 try { session.end(); } catch (e) {}
                 throw err;
               });
             }
-            xrServed("vr");
             showVrMsg(null);
           }).catch(function (err) {
             if (!isRetry) return begin("local", 1.65, true);
@@ -4465,16 +4405,11 @@
       // per press, and a failed attempt re-arms the button.
       function bindVrButton(btn) {
         if (!btn) return;
-        // v88-ar: the press goes to the toggle
-        // dispatcher (enterXR) — VR first, then the
-        // other mode, alternating; the debounce inside
-        // keeps this pointerdown/click pair to one
-        // toggle per press, as vrBusy did for enterVR
         btn.addEventListener("pointerdown", function (e) {
           if (e.button !== undefined && e.button !== 0) return;
-          enterXR();
+          enterVR();
         });
-        btn.addEventListener("click", function () { enterXR(); });
+        btn.addEventListener("click", enterVR);
       }
       bindVrButton(vrBtn);
       bindVrButton(vrBtnCard);
@@ -4482,7 +4417,6 @@
         navigator.xr.isSessionSupported("immersive-vr").then(function (ok) {
           if (!ok) return;
           document.body.classList.add("vr-ok");
-          xrSupported.vr = true; xrRefreshToggle(); // v88-ar: the toggle's support table
           // A positively known dead end — embedded AND the host page
           // withholds the XR permission: warn before the press, so
           // the button is never tried in a view where it cannot work.
@@ -4668,11 +4602,6 @@
             // leaving AR re-arms the buttons for the next press
             arBusy = false;
             showVrMsg(null);
-            // v88-ar: a toggle press during the session
-            // asked for the other mode — start it now
-            // that this session is fully ended (see
-            // enterXR)
-            if (xrPendingSwitch) { xrPendingSwitch = false; enterXR(true); }
           });
           var p = null;
           try { p = renderer.xr.setSession(session); } catch (e) { p = null; }
@@ -4682,14 +4611,12 @@
               // placed (arMiniEnter, above) — nothing else to
               // move; the visitor walks around it and
               // pinches a marker to travel (updateArMini).
-              xrServed("ar");
               showVrMsg(null);
             }, function (err) {
               try { session.end(); } catch (e) {}
               throw err;
             });
           }
-          xrServed("ar");
           showVrMsg(null);
         }).then(function () {}, failAR);
       }
@@ -4710,7 +4637,6 @@
         navigator.xr.isSessionSupported("immersive-ar").then(function (ok) {
           if (!ok) return;
           document.body.classList.add("ar-ok");
-          xrSupported.ar = true; xrRefreshToggle(); // v88-ar: the toggle's support table
         }).catch(function () { /* no AR here — button stays hidden */ });
       }
       checkArSupport();
@@ -4932,7 +4858,50 @@
          session ends it and starts the offered mode
          underneath. The separate Enter AR card
          button is retired from view. Everything else
-         is v87's. */
+         is v87's.
+
+         v89-ar (Dec 20, Rodrigo's v88 test — his
+         restated spec): four things. (1) THE ENTRY
+         IS TWO BUTTONS AGAIN: v88's single toggle
+         was a misread — the page opens with both
+         cards as before, Enter VR and Enter AR, each
+         starting its own mode; the toggle machinery
+         (xrNextMode, the pending switch, the retired
+         AR card) is removed, restoring v87's entry
+         exactly. (2) A TRANSPORT ARRIVES WITH THE
+         BUILDING SHOWN: leaving the mini for the
+         full-scale Lab sets arBldgShown — walls,
+         machines, red columns and floor up, "como
+         na versao VR"; the left stick click still
+         toggles the set, and the mini still hides
+         it all. (3) THE PALMS RING STAYS HOME: the
+         hand charge no longer parks the "Mini"
+         plate between the palms (it landed right in
+         his face) — it fills at its fixed home, the
+         in-front spot the jump clocks use, on both
+         charge paths. (4) THE HAND TOUCH IS THE
+         FINGERTIP'S: only the index fingertip
+         latches a ball now, and at its own tight
+         threshold — the ball's visible radius plus
+         0.02 m — not the controllers' halo, and not
+         the palm centre. (5) THE PALMS-RETURN
+         RE-ARMS: on the same test the detector read
+         his palms together right after a transport,
+         when they were not, and threw him back to
+         the mini — the transport now disarms the
+         palms-return until the palms are seen
+         clearly apart (0.30 m, both frames valid,
+         at least 20 of 25 joints posed), in the
+         pinchGateBlock spirit. (6) THE RETURN
+         PLATE'S TEXT TAKES THE RING'S ASPECT
+         CORRECTION: the "Mini" letters were drawn
+         raw on the 4:1 canvas squeezed onto the
+         0.30 x 0.13 plate (~58% width — "um pouco
+         espremida"); they are widened by the plate's
+         factor like the ring, the 4:1 name plates
+         unchanged. v88's thick hand and palms test
+         are untouched. Everything else is
+         v88's. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -5002,6 +4971,10 @@
       var AR_RETURN_NEAR_M = 0.12; // v85-ar: the return hold's proximity threshold — the two controllers held together, metres (reference frame)
       var AR_PALMS_NEAR_M = 0.15; // v88-ar: the palms-together return's own centre distance — the two palm centres (wrist <-> middle knuckle, halfway) within this, metres (reference frame); pressed skeletal planes sit ~0.03 apart, the slack covers a cupped or offset press, and the facing test below carries the discrimination
       var AR_PALMS_FACE_DOT = 0.5; // v88-ar: each palm must face the other within ~60 degrees (the dot of its facing direction with the centres' separation, signed per side)
+      var AR_PALMS_REARM_M = 0.30; // v89-ar: the palms-return's re-arm distance — after a transport, the palms must be seen at least this far apart (both frames valid) before a press can charge; twice the near threshold, so a collapsed or estimated skeleton reported on one spot can never arm it
+      var AR_PALMS_MIN_JOINTS = 20; // v89-ar: a palm frame only counts with at least this many of the 25 joints posed this frame — a partial skeleton (tracking re-acquiring, palm bones only) is not a hand for the return
+      var arPalmsArmed = false; // v89-ar: the palms-return's latch, in the pinchGateBlock spirit: disarmed by every transport into full scale, re-armed only by a clean apart sighting (see arReturnGestureTick)
+      var AR_MINI_HAND_TOUCH_M = 0.02; // v89-ar: the hand ball-touch's margin past the ball's visible radius (0.45 / arMiniK in the contact frame) — the index fingertip must essentially reach the ball (Rodrigo: "na mao o tocar a bolinha acontece meio longe")
       var arReturnGripL = new THREE.Vector3(), arReturnGripR = new THREE.Vector3(); // v85-ar: the return hold's pose temps (arMiniGripRef targets)
       var arReturnFaceQ = new THREE.Quaternion(), arReturnParentQ = new THREE.Quaternion(); // v86-ar: the return plate's billboard temps (the camera's and the parent's world quaternions)
       var arMiniGripL = new THREE.Vector3(), arMiniGripR = new THREE.Vector3();
@@ -5311,6 +5284,7 @@
       // means the same anatomical thing for both
       function arHandPalmFrame(en, side, centre, palmDir) {
         if (!en || !en.handSourceLive || !en.frameJoints) return false;
+        if ((en.frameJointCount || 0) < AR_PALMS_MIN_JOINTS) return false; // v89-ar: a partial skeleton is not a valid palm frame
         var wr = en.frameJoints["wrist"], mm = en.frameJoints["middle-finger-metacarpal"];
         var im = en.frameJoints["index-finger-metacarpal"], pm = en.frameJoints["pinky-finger-metacarpal"];
         if (!wr || !mm || !im || !pm) return false;
@@ -5323,11 +5297,18 @@
         if (side === "right") palmDir.negate();
         return true;
       }
-      function arHandPalmsTogether() {
+      // v89-ar: the two palm frames, read once —
+      // false when either hand is missing, stale or
+      // partial this frame (arHandPalmFrame's gates)
+      function arHandPalmsRead() {
         var enL = vrRealHandsBySide["left"], enR = vrRealHandsBySide["right"];
-        if (!enL || !enR) return null;
-        if (!arHandPalmFrame(enL, "left", arHandPalmL, arHandNormL)) return null;
-        if (!arHandPalmFrame(enR, "right", arHandPalmR, arHandNormR)) return null;
+        if (!enL || !enR) return false;
+        if (!arHandPalmFrame(enL, "left", arHandPalmL, arHandNormL)) return false;
+        if (!arHandPalmFrame(enR, "right", arHandPalmR, arHandNormR)) return false;
+        return true;
+      }
+      function arHandPalmsTogether() {
+        if (!arHandPalmsRead()) return null;
         // the separation between the palm centres is
         // the test's own axis (arHandTmpA): within
         // AR_PALMS_NEAR_M, and each palm facing the
@@ -5377,9 +5358,33 @@
         // proximity above keeps precedence when both
         // somehow read near at once
         var handNear = false;
-        if (!near && arHandPalmsTogether()) {
-          handNear = true;
-          arReturnHandMid.copy(arHandPalmMid);
+        if (!near && arHandPalmsRead()) {
+          // v89-ar (Rodrigo, Dec 20, 2026): the re-arm.
+          // After a transport the detector read his
+          // palms together when they were NOT and threw
+          // him back to the mini. The transport lands in
+          // tracking's worst second — a pinch-hold has
+          // just ended, the view has just jumped, the
+          // hands are being re-acquired — and this test
+          // could charge from the very first full-scale
+          // frame on whatever that second reported; a
+          // collapsed or estimated skeleton sitting on
+          // one spot fills the same wide facing cones a
+          // real press does. In the pinchGateBlock
+          // spirit, a press now counts only after the
+          // palms have been seen clearly APART once
+          // since the transport (centres at least
+          // AR_PALMS_REARM_M apart, the read above
+          // valid for both hands); frames where either
+          // hand is missing or partial never count
+          // toward the charge — the read is this
+          // frame's, and a failed one leaves handNear
+          // false, so the hold below resets as always.
+          if (arHandPalmL.distanceToSquared(arHandPalmR) >= AR_PALMS_REARM_M * AR_PALMS_REARM_M) arPalmsArmed = true;
+          if (arPalmsArmed && arHandPalmsTogether()) {
+            handNear = true;
+            arReturnHandMid.copy(arHandPalmMid);
+          }
         }
         var now = performance.now();
         if (near || handNear) {
@@ -5406,21 +5411,21 @@
             arReturnPlate.mesh.parent.getWorldQuaternion(arReturnParentQ).invert();
             camera.getWorldQuaternion(arReturnFaceQ);
             arReturnPlate.mesh.quaternion.copy(arReturnParentQ.multiply(arReturnFaceQ));
-            // v87-ar: on the hand path the plate rides
-            // BETWEEN THE PALMS — its world spot is the
-            // palms' midpoint, converted into the camera
-            // child's own frame; on the controller path
-            // it keeps its home position at the centre
-            // of the view
-            if (handNear) {
-              arHandPlateV.copy(arReturnHandMid);
-              rig.localToWorld(arHandPlateV);
-              camera.updateMatrixWorld();
-              camera.worldToLocal(arHandPlateV);
-              arReturnPlate.mesh.position.copy(arHandPlateV);
-            } else {
-              arReturnPlate.mesh.position.set(0, 0.02, -1.2);
-            }
+            // v87-ar: on the hand path the plate rode
+            // BETWEEN THE PALMS (its world spot the
+            // palms' midpoint, converted into the
+            // camera child's own frame).
+            // v89-ar (Rodrigo, Dec 20, 2026): it stays
+            // HOME on both paths — palms come together
+            // in front of the face, so the ring landed
+            // right in his face ("o reloginho aparece
+            // na minha cara"); "podemos fazer na mesma
+            // posicao dos pulos": the fixed in-front
+            // home the jump clocks use, where it fills
+            // in view wherever the hands are. The
+            // controller path already sat here and is
+            // unchanged.
+            arReturnPlate.mesh.position.set(0, 0.02, -1.2);
             vrPlateDraw(arReturnPlate, "Mini", Math.max(0, Math.min(1, arMiniReturnProg)));
           }
         } else {
@@ -5433,6 +5438,11 @@
       }
       function arMiniTransport(i) {
         arMiniLive = false;
+        // v89-ar: the palms-return re-arms from here —
+        // no charge carried over the jump, and no press
+        // counts until the palms are seen apart at full
+        // scale (see arReturnGestureTick)
+        arPalmsArmed = false; arMiniReturnT0 = 0; arMiniReturnProg = 0;
         arMiniTarget = -1;
         arMiniT0 = 0;
         arMiniManip = null;
@@ -5444,11 +5454,19 @@
         if (arMiniGroup) arMiniGroup.visible = false;
         // v80-ar: full scale again — the red columns are back
         // v84-ar: inside AR they follow the building
-        // toggle instead (arBldgShown — off unless the
-        // visitor asked for the building), the state tick
+        // toggle instead (arBldgShown), the state tick
         // asserts every frame; the session's end listener
         // still restores them for the desktop, and this
         // function never runs outside AR.
+        // v89-ar (Rodrigo, Dec 20, 2026): the arrival
+        // itself turns the building ON — walls,
+        // machines, columns and floor shown at full
+        // scale, "como na versao VR", every transport;
+        // the left stick click still toggles the set
+        // off (clean passthrough) and on from there,
+        // and returning to the mini hides it all again
+        // (tick's assertion keeps its mini guard)
+        arBldgShown = true;
         if (arRedColGroup) arRedColGroup.visible = arBldgShown;
         // v81-ar: full scale again — culling is back on, the
         // balls are blue, and the floor returns to the
@@ -5857,41 +5875,48 @@
             }
             if (contact >= 0) break;
           }
-          // ---- v87-ar: the same touch, by hand ----
-          // A tracked hand touches a ball when one of
-          // its test points — the palm centre (wrist ->
-          // middle metacarpal, halfway: the bare hand's
-          // grip point) or the index / middle fingertip
-          // — comes within the same halo the controllers
-          // use (touchR, just above). The points are the
-          // frame joints themselves, already in the
-          // reference frame the contact test works in,
-          // read from the hand pass's last refresh (the
-          // one-frame lag three.js's own state lives
-          // with). The result merges into the controller
-          // contact, so the latch, the paint and the
+          // ---- the same touch, by hand (v87-ar) ----
+          // A tracked hand touches a ball and the
+          // result merges into the controller contact
+          // above, so the latch, the paint and the
           // countdown below treat a hand touch exactly
-          // like a controller touch; and this block sits
-          // where the controller contact sits — inside
-          // the no-manipulation branch, unreachable while
-          // a manipulation or a drag owns the frame.
+          // like a controller touch; and this block
+          // sits where the controller contact sits —
+          // inside the no-manipulation branch,
+          // unreachable while a manipulation or a drag
+          // owns the frame.
+          // v89-ar (Rodrigo, Dec 20, 2026): the touch
+          // is the INDEX FINGERTIP's alone, and it
+          // lands "na bolinha". v87 tested the palm
+          // centre and the index/middle fingertips
+          // against the controllers' generous halo
+          // (touchR, above) and the latch fired from
+          // far off ("na mao o tocar a bolinha
+          // acontece meio longe"). The hand has its
+          // own threshold now — the ball's visible
+          // radius in this frame (0.45 model units
+          // over the current scale, the v81 ball)
+          // plus AR_MINI_HAND_TOUCH_M (0.02 m) — so
+          // the fingertip must essentially reach the
+          // ball's surface. The point is the frame
+          // joint itself, already in the reference
+          // frame the contact test works in, read
+          // from the hand pass's last refresh (the
+          // one-frame lag three.js's own state lives
+          // with). The palm centre keeps its other
+          // jobs (the palms-together return); it is
+          // no longer a touch point.
+          var handTouchR = 0.45 / arMiniK + AR_MINI_HAND_TOUCH_M;
           var handContact = -1;
           for (var hc = 0; hc < vrRealHands.length && handContact < 0; hc++) {
             var hen = vrRealHands[hc];
             if (!hen.handSourceLive || !hen.frameJoints) continue;
-            var hwJ = hen.frameJoints["wrist"], hmJ = hen.frameJoints["middle-finger-metacarpal"];
-            if (!hwJ || !hmJ) continue;
-            arHandPt.copy(hwJ.position).add(hmJ.position).multiplyScalar(0.5);
-            var hpts = [arHandPt,
-              hen.frameJoints["index-finger-tip"] ? hen.frameJoints["index-finger-tip"].position : null,
-              hen.frameJoints["middle-finger-tip"] ? hen.frameJoints["middle-finger-tip"].position : null];
-            for (var hp = 0; hp < hpts.length && handContact < 0; hp++) {
-              if (!hpts[hp]) continue;
-              for (var hm2 = 0; hm2 < arMiniMarkers.length; hm2++) {
-                arMiniMarkers[hm2].getWorldPosition(arMiniW);
-                rig.worldToLocal(arMiniW);
-                if (arMiniW.distanceTo(hpts[hp]) <= touchR) { handContact = hm2; break; }
-              }
+            var hTip = hen.frameJoints["index-finger-tip"];
+            if (!hTip) continue;
+            for (var hm2 = 0; hm2 < arMiniMarkers.length; hm2++) {
+              arMiniMarkers[hm2].getWorldPosition(arMiniW);
+              rig.worldToLocal(arMiniW);
+              if (arMiniW.distanceTo(hTip.position) <= handTouchR) { handContact = hm2; break; }
             }
           }
           if (contact < 0) contact = handContact;

@@ -1,0 +1,25 @@
+name: Replace index with v93-ar
+
+on:
+  push:
+    branches:
+      - publish-v93-ar
+
+permissions:
+  contents: write
+
+jobs:
+  replace-index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: publish-v93-ar
+      - name: Replace index.html with v93-ar
+        run: |
+          git rm index.html
+          git mv academy-walkthrough-novo-v93-ar.html index.html
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "Replace index.html with v93-ar"
+          git push

@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v85-ar</p>
+        <p class="alt" id="buildTag">Version: v86-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1450,19 +1450,37 @@
             // from the top; the name stands to its right
             var tx0 = 48;
             if (pq !== null) {
-              var rr = H / 2 - 34, cx = rr + 43, cy = H / 2;
+              var rr = H / 2 - 34, cy = H / 2;
+              // v86-ar: the ring is drawn widened by the
+              // plate's own aspect factor — the ratio the
+              // plate's shape squeezes a canvas circle
+              // by. The destination and selection plates
+              // are 4:1 like the canvas, so their factor
+              // is exactly 1 and this drawing is theirs,
+              // unchanged; the return plate is
+              // 0.30 x 0.13 against the same canvas, so
+              // its ring rendered squashed to 58% of its
+              // height — the flattening Rodrigo saw on
+              // the Quest. cx and tx0 carry the same
+              // factor and reduce to the old values at 1.
+              var rk = (P.mesh.geometry.parameters.height * W) / (P.mesh.geometry.parameters.width * H);
+              var cx = rk * (rr + 13) + 30;
+              g.save();
+              g.translate(cx, cy);
+              g.scale(rk, 1);
               g.beginPath();
-              g.arc(cx, cy, rr, 0, Math.PI * 2);
+              g.arc(0, 0, rr, 0, Math.PI * 2);
               g.lineWidth = 26;
               g.strokeStyle = "rgba(189, 215, 238, 0.45)";
               g.stroke();
               if (pq > 0) {
                 g.beginPath();
-                g.arc(cx, cy, rr, -Math.PI / 2, -Math.PI / 2 + pq * Math.PI * 2);
+                g.arc(0, 0, rr, -Math.PI / 2, -Math.PI / 2 + pq * Math.PI * 2);
                 g.strokeStyle = "#2f6db3";
                 g.stroke();
               }
-              tx0 = cx + rr + 44;
+              g.restore();
+              tx0 = cx + rk * (rr + 13) + 31;
             }
             var fs = Math.floor(H * 0.42);
             g.font = "600 " + fs + "px system-ui, 'Segoe UI', Roboto, sans-serif";
@@ -3934,7 +3952,11 @@
         // the visitor's building toggle (arBldgShown) instead
         // of a flat off — outside AR the flag is false and
         // this line is exactly as before
-        if (shellGroup) shellGroup.visible = m !== "orbit" && (!arSessionLive || arBldgShown);
+        // v86-ar: and never in the mini lab either — the
+        // mini is the open dollhouse, walls out whatever
+        // the building toggle says (tick's AR assertion
+        // carries the same guard)
+        if (shellGroup) shellGroup.visible = m !== "orbit" && (!arSessionLive || (arBldgShown && !arMiniLive));
         bldgTag.textContent = m === "orbit" ? "Building: hidden" : "Building: shown";
         if (orbit) orbit.enabled = m === "orbit";
       }
@@ -4576,7 +4598,32 @@
          reference-frame distance (arMiniGripRef): within
          0.12 m for the usual second, the mini returns.
          The squeeze read is gone — proximity is the only
-         return trigger. Everything else is v84's. */
+         return trigger. Everything else is v84's.
+
+         v86-ar (Dec 19, Rodrigo's v85 test): two fixes.
+         (1) The return plate's "Mini" ring read
+         flattened ("meio achatado"). The plate is a
+         camera child and already faces the viewer —
+         measured headlessly, its world orientation
+         equals the camera's at any yaw — but its ring
+         is drawn on the shared 1024x256 canvas while
+         this plate is 0.30x0.13 m against the other
+         plates' matching 4:1, so the ring rendered at
+         58% of its height. vrPlateDraw now draws the
+         ring widened by each plate's own aspect factor
+         (exactly 1 for the destination and selection
+         plates — their drawing is unchanged), and
+         arReturnGestureTick re-asserts the plate's
+         facing from the camera every frame it shows.
+         (2) Returning to the mini with the building
+         toggle left on brought the WALLS back into the
+         mini: tick's AR assertion guarded the machines,
+         the columns and the floor with arMiniLive but
+         not the shell. The shell takes the same guard
+         (and setMode's shell line with it): in the mini
+         the shell is out; at full scale it follows
+         arBldgShown exactly as before. Everything else
+         is v85's. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -4645,6 +4692,7 @@
       var arMiniReturnProg = 0; // v84-ar: the return hold's progress 0..1, drawn on arReturnPlate (the hold itself is read in tick — see arReturnGestureTick)
       var AR_RETURN_NEAR_M = 0.12; // v85-ar: the return hold's proximity threshold — the two controllers held together, metres (reference frame)
       var arReturnGripL = new THREE.Vector3(), arReturnGripR = new THREE.Vector3(); // v85-ar: the return hold's pose temps (arMiniGripRef targets)
+      var arReturnFaceQ = new THREE.Quaternion(), arReturnParentQ = new THREE.Quaternion(); // v86-ar: the return plate's billboard temps (the camera's and the parent's world quaternions)
       var arMiniGripL = new THREE.Vector3(), arMiniGripR = new THREE.Vector3();
       (function buildArMiniMarkers() {
         arMiniGroup = new THREE.Group();
@@ -4930,7 +4978,18 @@
               return;
             }
           }
-          if (arReturnPlate) vrPlateDraw(arReturnPlate, "Mini", Math.max(0, Math.min(1, arMiniReturnProg)));
+          if (arReturnPlate) {
+            // v86-ar: while the plate shows, it faces the
+            // visitor — its world orientation is set to
+            // the camera's every frame, through the
+            // parent's inverse, so the plate keeps no
+            // tilt and no roll of its own and the ring
+            // reads head-on from any angle
+            arReturnPlate.mesh.parent.getWorldQuaternion(arReturnParentQ).invert();
+            camera.getWorldQuaternion(arReturnFaceQ);
+            arReturnPlate.mesh.quaternion.copy(arReturnParentQ.multiply(arReturnFaceQ));
+            vrPlateDraw(arReturnPlate, "Mini", Math.max(0, Math.min(1, arMiniReturnProg)));
+          }
         } else {
           arMiniReturnT0 = 0; arMiniReturnProg = 0;
           if (arReturnPlate && arReturnPlate.mesh.visible) vrPlateDraw(arReturnPlate, null, null);
@@ -11101,8 +11160,18 @@
           // the red columns follow the shell's rule now —
           // the toggle's set at full scale, out in the
           // mini; see the assertion itself.)
+          // v86-ar: the shell takes the mini guard too.
+          // The toggle cannot CHANGE in mini mode, but
+          // its state survives the return — with the
+          // building left on at full scale, the unguarded
+          // shell line handed the mini its walls back
+          // every frame (Rodrigo's v85 test: the walls
+          // stood in the mini after returning). In the
+          // mini the shell is out, like the columns and
+          // the machines; at full scale it follows the
+          // toggle exactly as before.
           if (arSessionLive) {
-            if (shellGroup) shellGroup.visible = arBldgShown;
+            if (shellGroup) shellGroup.visible = arMiniLive ? false : arBldgShown;
             // v84-ar (Rodrigo, Dec 19, 2026 — his final
             // word on it): ONE visibility set in AR. At
             // full scale the visitor stands in the real

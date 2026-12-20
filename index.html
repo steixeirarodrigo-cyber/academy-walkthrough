@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v90-ar</p>
+        <p class="alt" id="buildTag">Version: v92-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -2996,7 +2996,16 @@
             // The fist takes precedence: the teleport now
             // needs a fresh pinch, begun from an open hand,
             // after this press is over.
-            if (en.fist && en.pinching && !en.pinchFired) { if (en.pinchT0 || !en.pinchGateBlock) vrDbgLog(now, "pinch cancelled", en.handedness, "the fist formed - the fist takes precedence"); en.pinchT0 = 0; en.pinchGateBlock = true; }
+            // v92-ar: the POINT POSE stands this
+            // arbitration down (here and at the two
+            // pinch sites below) — its fist reading is
+            // the point itself (index out), and a pinch
+            // begun from it is the transport pinch, not
+            // a grab closing. A fist that is really
+            // closing curls the index too, loses the
+            // pose mid-close, and is arbitrated exactly
+            // as before.
+            if (en.fist && en.pinching && !en.pinchFired && !vrHandPointPose(en)) { if (en.pinchT0 || !en.pinchGateBlock) vrDbgLog(now, "pinch cancelled", en.handedness, "the fist formed - the fist takes precedence"); en.pinchT0 = 0; en.pinchGateBlock = true; }
             // hands16: the fist grab runs on the same fist the
             // turn reads — a closed hand first takes any loose
             // piece within reach of the palm, and while it holds
@@ -3065,7 +3074,7 @@
             // (VR_FIST_PULL_GAIN 5, halved at Rodrigo's
             // word; the controller's DRAG_GAIN and its
             // drag are untouched).
-            if (en.fist && wrist && !fistHolding && !fistNearPiece && !arMiniLive) {
+            if (en.fist && wrist && !fistHolding && !fistNearPiece && !arMiniLive && !vrHandPointPose(en)) { // v92-ar: the pull is a fist gesture — a pointing hand does not drag the world
               // this frame's palm heading, when the two
               // smoothed joints it needs exist — wrist ->
               // middle KNUCKLE (the long baseline: joint
@@ -3162,9 +3171,9 @@
           // countdown is cancelled and the press latched
           // blocked before it can ride the pinch clock into
           // a teleport on its way to a fist.
-          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && vrHandClosingFist(en)) { vrDbgLog(now, en.pinchT0 ? "pinch cancelled" : "pinch blocked", side, "middle, ring and pinky all curled - closing into a fist, not a pinch"); en.pinchT0 = 0; en.pinchGateBlock = true; }
+          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && !vrHandPointPose(en) && vrHandClosingFist(en)) { vrDbgLog(now, en.pinchT0 ? "pinch cancelled" : "pinch blocked", side, "middle, ring and pinky all curled - closing into a fist, not a pinch"); en.pinchT0 = 0; en.pinchGateBlock = true; } // v92-ar: !vrHandPointPose — the point pose's three curled fingers are the pose, not a closing (see the fist arbitration above)
           var holdP = 0;
-          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && !en.fist && !arMiniLive) {
+          if (en.pinching && !en.pinchFired && gateOk && !en.pinchGateBlock && (!en.fist || vrHandPointPose(en)) && !arMiniLive) { // v92-ar: a pinch from the point pose counts down too — its fist reading is the point (see the fist arbitration above)
             if (!en.pinchT0) { en.pinchT0 = now; vrDbgLog(now, "pinch start", side, "the destination plate starts counting down"); }
             holdP = (now - en.pinchT0) / VR_PINCH_HOLD_MS;
             // the viewpoint this hold jumps to (right pinch =
@@ -3503,33 +3512,66 @@
          pointing at anything that is not a viewpoint
          mark does nothing.
 
-         THE POINTING METHOD: the ray is the index
-         finger's own line — origin at the index
-         phalanx-proximal joint, direction toward the
-         index fingertip, both from the hand's live frame
-         joints (the reference frame the hand pass works
-         in). The hand must read as POINTING: tracked,
-         inside the visibility gate, not a fist, not
-         already pinching, and the index EXTENDED — its
-         straightness ratio (the fist classifier's own
-         measure, vrHandRatios) at least
-         VP_MARK_POINT_RATIO. The ray is met with the
-         floor plane at the decals' own height, carried
-         into the reference frame by the rig (the
-         conversion the mini's contact test uses); where
-         it lands within VP_MARK_RADIUS_M of a
-         viewpoint's centre — the decal is 1.7 m across —
-         that mark latches. Pointing is edge-triggered
-         like the mini's touch: the latch moves only
-         when the pointed mark CHANGES, and a live
-         latch's window runs from its own pointing, not
-         from a held ray. */
+         THE POINTING METHOD (v92-ar): the aim is
+         THE EYE LINE — "tem que ser a linha que sai
+         dos olhos e passa na ponta do dedo
+         indicador" (Rodrigo, Dec 20, 2026). The
+         line's origin is the visitor's eye: the head
+         snapshot the hand pass itself starts with
+         (vrGateHeadPos — the XR camera pose, in the
+         same frame as the hand joints, the frame
+         the gate already compares them in). Its
+         direction runs from the eye THROUGH the
+         index fingertip (the hand's live frame
+         joint). Sighting a mark is eye, fingertip
+         and mark on one line; v90/v91 aimed along
+         the finger's own joint direction instead,
+         which is not that line, and in the Lab the
+         pointing still did not select. The hand must
+         read as POINTING: tracked, inside the
+         visibility gate, not already pinching, and
+         in THE POINT POSE (vrHandPointPose —
+         Rodrigo: "vamos facilitar: com o punho
+         fechado e indicador para frente; assim que
+         marca"): the index EXTENDED by its own
+         straightness ratio (the fist classifier's
+         own measure, vrHandRatios) and the middle,
+         ring and pinky CURLED by theirs. v90 asked
+         for a ratio >= 0.90 AND "not a fist" — and
+         the fist classifier's MEAN of this very pose
+         (index ~1.0, three fingers folded ~0.3-0.5)
+         lands inside its own fist band, so the veto
+         fired on the natural point and the latch came
+         slowly or never. Per finger there is no
+         fight: a full fist fails the index, an open
+         hand fails the curls. The line is met with
+         the floor plane at the decals' own height,
+         carried into the reference frame by the rig
+         (the conversion the mini's contact test
+         uses), and the pointed mark is the viewpoint
+         NEAREST THE LINE ("pode afrouxar para o
+         Viewpoint mais perto desta linha"): each
+         centre's distance to the line itself,
+         inside the one generous bound
+         VP_MARK_LINE_MAX_M — the perpendicular
+         distance within it, and the centre's foot
+         on the line within the same bound of where
+         the line lands, so a centre far ahead or
+         behind on the line's extension cannot win
+         and sighting at open floor far from every
+         viewpoint latches nothing. Pointing is
+         edge-triggered like the mini's touch: the
+         latch moves only when the pointed mark
+         CHANGES, and a live latch's window runs
+         from its own pointing, not from a held ray. */
       var VP_MARK_HOLD_MS = 5000; // v90-ar: the red window — "uns 5 segundos"
-      var VP_MARK_RADIUS_M = 0.85; // v90-ar: the decal's own radius (1.7 m across)
-      var VP_MARK_POINT_RATIO = 0.90; // v90-ar: the index reads extended — an open finger sits ~1.0, a curled one well under
+      var VP_MARK_LINE_MAX_M = 2.0; // v92-ar: how far a viewpoint's centre may sit from the sight line — perpendicular distance, and the same bound along the line from where it lands — and still be the pointed one. Generous on purpose ("é para ser bem mais fácil"); the seven centres are >= 7.66 m apart, so at most one can ever be inside it and the nearest is unambiguous
+      var VP_MARK_INDEX_RATIO = 0.72; // v92-ar: the index reads EXTENDED by its own ratio — a straight index ~1.0, a drooping one ~0.82 (the arc measure is stiff: even a 35-degree bend reads ~0.96), a curled one ~0.3-0.5; v90's single 0.90 failed the droop
+      var VP_MARK_CURL_RATIO = 0.78; // v92-ar: the other three fingers read CURLED under this ratio — folded onto the palm ~0.3-0.6, relaxed ~0.93, open ~1.0
       var vpMarkSel = -1; // v90-ar: the latched viewpoint's index, -1 for none
       var vpMarkSelT0 = 0; // v90-ar: when the latch opened (the hand pass's clock)
       var vpMarkOrg = new THREE.Vector3(), vpMarkDir = new THREE.Vector3(), vpMarkCtr = new THREE.Vector3();
+      var vpMarkRel = new THREE.Vector3(), vpMarkPerp = new THREE.Vector3(); // v92-ar: the centre-to-eye-line measure's scratch (centre minus eye, and its part across the line)
       function vpMarkPaint() {
         for (var i = 0; i < vpMarkMeshes.length; i++) {
           vpMarkMeshes[i].red.visible = (i === vpMarkSel);
@@ -3545,22 +3587,53 @@
         vpMarkSel = -1; vpMarkSelT0 = 0;
         vpMarkPaint();
       }
+      // v92-ar: THE POINT POSE — fist closed + index
+      // forward, read per finger from the shared
+      // measure (vrHandRatios): the index extended by
+      // its own ratio, the middle/ring/pinky curled
+      // by theirs. Null when the measure is
+      // unavailable (a joint missing, an implausible
+      // hand size) or the pose is anything else — a
+      // full fist (the index fails), an open hand
+      // (the curls fail), a pinch shape.
+      function vrHandPointPose(en) {
+        var m = vrHandRatios(en);
+        if (!m) return null;
+        if (m.ratios["index-finger"] < VP_MARK_INDEX_RATIO) return null;
+        if (m.ratios["middle-finger"] >= VP_MARK_CURL_RATIO) return null;
+        if (m.ratios["ring-finger"] >= VP_MARK_CURL_RATIO) return null;
+        if (m.ratios["pinky-finger"] >= VP_MARK_CURL_RATIO) return null;
+        return m;
+      }
       // one hand's pointing test for this frame; called
       // from updateVRRealHands with the frame's settled
       // gate/fist state, full scale only
       function vpMarkPointTest(en, gateOk, now) {
-        if (!gateOk || en.fist || en.pinching) return;
+        // v92-ar: no en.fist veto — the fist
+        // classifier's mean reads THIS pose as a
+        // fist half the time (see the header note);
+        // the pose test below is the whole gate
+        if (!gateOk || en.pinching) return;
         if (!en.frameJoints) return;
-        var prox = en.frameJoints["index-finger-phalanx-proximal"], tip = en.frameJoints["index-finger-tip"];
-        if (!prox || !tip) return;
-        var ratios = vrHandRatios(en);
-        if (!ratios || ratios.ratios["index-finger"] < VP_MARK_POINT_RATIO) return;
-        vpMarkOrg.copy(prox.position);
-        vpMarkDir.copy(tip.position).sub(prox.position);
+        var tip = en.frameJoints["index-finger-tip"];
+        if (!tip) return;
+        if (!vrHandPointPose(en)) return;
+        // v92-ar: THE AIM IS THE EYE LINE — the
+        // origin is the head snapshot this very pass
+        // opened with (vrGateHeadPos, the camera
+        // pose, in the joints' own frame) and the
+        // direction runs from there THROUGH the
+        // fingertip: eye, fingertip and mark on one
+        // line, the way a person sights a target.
+        // (v90/v91 ran the ray along the finger's
+        // own joints instead — not that line — and
+        // in the Lab it still did not select.)
+        vpMarkOrg.copy(vrGateHeadPos);
+        vpMarkDir.copy(tip.position).sub(vrGateHeadPos);
         var dl = vpMarkDir.length();
         if (dl < 1e-6) return;
         vpMarkDir.multiplyScalar(1 / dl);
-        if (vpMarkDir.y > -0.05) return; // the ray must travel toward the floor
+        if (vpMarkDir.y > -0.05) return; // the sight line must travel toward the floor
         // the floor plane in this frame, at the decals'
         // own height — the first decal's centre carried
         // by the rig (the floor is level and the rig
@@ -3569,13 +3642,27 @@
         rig.worldToLocal(vpMarkCtr);
         var t = (vpMarkCtr.y - vpMarkOrg.y) / vpMarkDir.y;
         if (!(t > 0) || t > 9) return;
-        var hx = vpMarkOrg.x + vpMarkDir.x * t, hz = vpMarkOrg.z + vpMarkDir.z * t;
-        var best = -1, bestD = VP_MARK_RADIUS_M;
+        // the pointed mark is the one NEAREST THE
+        // LINE (Rodrigo: "pode afrouxar para o
+        // Viewpoint mais perto desta linha"): each
+        // centre's perpendicular distance to the
+        // sight line, with the centre's foot on the
+        // line kept within the same generous bound
+        // of where the line lands — so a centre far
+        // ahead or behind on the line's extension
+        // cannot win, and sighting down a corridor
+        // at open floor latches nothing. The centres
+        // are >= 7.66 m apart, so at most one can
+        // ever be inside the bound.
+        var best = -1, bestD = VP_MARK_LINE_MAX_M;
         for (var vi = 0; vi < VIEWPOINTS.length; vi++) {
           vpMarkCtr.set(VIEWPOINTS[vi].x, 0.02, VIEWPOINTS[vi].z);
           rig.worldToLocal(vpMarkCtr);
-          var ddx = hx - vpMarkCtr.x, ddz = hz - vpMarkCtr.z;
-          var dd = Math.sqrt(ddx * ddx + ddz * ddz);
+          vpMarkRel.copy(vpMarkCtr).sub(vpMarkOrg);
+          var s = vpMarkRel.dot(vpMarkDir);
+          if (s <= 0 || Math.abs(s - t) > VP_MARK_LINE_MAX_M) continue;
+          vpMarkPerp.copy(vpMarkRel).addScaledVector(vpMarkDir, -s);
+          var dd = vpMarkPerp.length();
           if (dd < bestD) { bestD = dd; best = vi; }
         }
         if (best >= 0 && best !== vpMarkSel) vpMarkLatch(best, now);
@@ -5124,7 +5211,40 @@
          with no latched ball still goes nowhere;
          pointing anywhere else does nothing. The
          decals gain a red twin each, shown while
-         latched. Everything else is v89's. */
+         latched. Everything else is v89's.
+
+         v92-ar (Dec 20, Rodrigo's v91 test): the
+         pointing is rebuilt on his own words, and
+         v91's bounce-back fix returns. (1) THE AIM
+         IS THE EYE LINE: "tem que ser a linha que
+         sai dos olhos e passa na ponta do dedo
+         indicador" — v90/v91 aimed along the
+         finger's own joints, which is not how a
+         person sights a mark, and in the Lab the
+         pointing still did not select. The latch
+         test now runs the line from the head (the
+         gate's own snapshot, vrGateHeadPos)
+         THROUGH the index fingertip, and while the
+         point pose holds it latches the viewpoint
+         NEAREST THAT LINE ("pode afrouxar para o
+         Viewpoint mais perto desta linha"): the
+         centre closest to the line wins, inside a
+         generous bound (VP_MARK_LINE_MAX_M) — "é
+         para ser bem mais fácil". The pose is the
+         natural point (fist closed + index
+         forward, vrHandPointPose — v91's own fix,
+         back from the revert), and the pinch that
+         follows it is arbitrated as a pinch, not a
+         fist-closing, at the same sites as v91.
+         (2) THE BOUNCE-BACK FIX IS BACK: the
+         controller-proximity return re-arms only
+         after the controllers are seen connected
+         and clearly apart (arCtrlArmed — v91's
+         fix, unchanged). (3) NO HAND PEN: v91's
+         pen competed with the mini's ball pointing
+         ("o escrever esta competindo com o apontar
+         para a bolinha") and stays out. Everything
+         else is v90's. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -5197,6 +5317,8 @@
       var AR_PALMS_REARM_M = 0.30; // v89-ar: the palms-return's re-arm distance — after a transport, the palms must be seen at least this far apart (both frames valid) before a press can charge; twice the near threshold, so a collapsed or estimated skeleton reported on one spot can never arm it
       var AR_PALMS_MIN_JOINTS = 20; // v89-ar: a palm frame only counts with at least this many of the 25 joints posed this frame — a partial skeleton (tracking re-acquiring, palm bones only) is not a hand for the return
       var arPalmsArmed = false; // v89-ar: the palms-return's latch, in the pinchGateBlock spirit: disarmed by every transport into full scale, re-armed only by a clean apart sighting (see arReturnGestureTick)
+      var AR_CTRL_REARM_M = 0.30; // v92-ar (v91's fix, carried over): the controller-proximity return's re-arm distance — after a transport, the two controllers must be seen at least this far apart (both connected, live poses) before a hold-together can charge; the palms' own figure, for the same reason (see arReturnGestureTick)
+      var arCtrlArmed = false; // v92-ar (v91's fix, carried over): the controller-return's latch, the palms' twin: disarmed by every transport into full scale, re-armed only by a clean apart sighting of the controllers themselves
       var AR_MINI_HAND_TOUCH_M = 0.02; // v89-ar: the hand ball-touch's margin past the ball's visible radius (0.45 / arMiniK in the contact frame) — the index fingertip must essentially reach the ball (Rodrigo: "na mao o tocar a bolinha acontece meio longe")
       var arReturnGripL = new THREE.Vector3(), arReturnGripR = new THREE.Vector3(); // v85-ar: the return hold's pose temps (arMiniGripRef targets)
       var arReturnFaceQ = new THREE.Quaternion(), arReturnParentQ = new THREE.Quaternion(); // v86-ar: the return plate's billboard temps (the camera's and the parent's world quaternions)
@@ -5566,7 +5688,38 @@
           else if (en.handedness === "right") enR = en;
         }
         var near = false;
-        if (enL && enR) {
+        if (enL && enR && enL.connected && enR.connected) {
+          // v92-ar (v91's fix, carried over —
+          // Rodrigo, Dec 20, 2026): the re-arm, the
+          // palms' twin — and the liveness gate the
+          // palms always had and this test never
+          // did. Entering AR by hand and jumping
+          // from the mini threw him straight back,
+          // every time, until he used a controller
+          // once: this test read the two controllers'
+          // grip poses with NO check that either pose
+          // was live — three.js leaves a set-down or
+          // sleeping controller's grip object at its
+          // last pose (both of them resting together,
+          // or frozen together where they were last
+          // tracked), so the pair read "held together"
+          // forever and the 1 s charge completed right
+          // after every transport. Picking a controller
+          // up separated the poses and the haunting
+          // stopped — his own cure is the diagnosis.
+          // Now: poses count only while both input
+          // sources are CONNECTED (the page's own
+          // record, kept by the passive listeners in
+          // buildVRHands — a disconnected controller's
+          // frozen pose is not a gesture), and the
+          // charge itself needs arCtrlArmed: set only
+          // by a clean sighting of the pair clearly
+          // APART (AR_CTRL_REARM_M) since the last
+          // transport, exactly the v89 palms rule.
+          // Controllers resting together can never
+          // arm it, so they can never fire it; a
+          // genuine hold-together after real use
+          // fires as always.
           // one consistent rig matrix for this pass's
           // conversions, as the mini pass keeps
           rig.updateMatrixWorld(true);
@@ -5575,7 +5728,9 @@
           var rdx = arReturnGripR.x - arReturnGripL.x;
           var rdy = arReturnGripR.y - arReturnGripL.y;
           var rdz = arReturnGripR.z - arReturnGripL.z;
-          near = (rdx * rdx + rdy * rdy + rdz * rdz) <= AR_RETURN_NEAR_M * AR_RETURN_NEAR_M;
+          var rSep2 = rdx * rdx + rdy * rdy + rdz * rdz;
+          if (rSep2 >= AR_CTRL_REARM_M * AR_CTRL_REARM_M) arCtrlArmed = true;
+          near = arCtrlArmed && rSep2 <= AR_RETURN_NEAR_M * AR_RETURN_NEAR_M;
         }
         // v87-ar: the hand equivalent — both palms
         // pressed together (arHandPalmsTogether) charges
@@ -5667,7 +5822,7 @@
         // no charge carried over the jump, and no press
         // counts until the palms are seen apart at full
         // scale (see arReturnGestureTick)
-        arPalmsArmed = false; arMiniReturnT0 = 0; arMiniReturnProg = 0;
+        arPalmsArmed = false; arCtrlArmed = false; arMiniReturnT0 = 0; arMiniReturnProg = 0; // v92-ar: the controller return re-arms from here too (see arReturnGestureTick)
         arMiniTarget = -1;
         arMiniT0 = 0;
         arMiniManip = null;

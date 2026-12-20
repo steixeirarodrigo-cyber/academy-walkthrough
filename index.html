@@ -345,7 +345,7 @@
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v86-ar</p>
+        <p class="alt" id="buildTag">Version: v87-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -1322,7 +1322,13 @@
         var swr = en.smooth["wrist"];
         var stm = en.smooth["thumb-metacarpal"];
         if (!sim || !smm || !spm || !swr || !stm) return false;
-        var fr = vrHandPalmFrame(sim, smm, spm, swr);
+        // v87-ar: in AR the bake uses the seat's frame
+        // (vrHandPalmFrameAR), so the baked mound lands
+        // in the same local frame the AR fitting applies
+        // per frame; the session start/end re-arms this
+        // bake (palmGeoBuilt) so each session type bakes
+        // in its own frame
+        var fr = arSessionLive ? vrHandPalmFrameAR(sim, smm, spm, swr) : vrHandPalmFrame(sim, smm, spm, swr);
         if (!fr) return false;
         // the box, wrist end shortened by the trim: z
         // scaled by (1 - trim) and shifted +trim/2, so
@@ -1339,7 +1345,10 @@
         var ja = vrHandJoint(en, "wrist"), jb = vrHandJoint(en, "thumb-metacarpal");
         var ra = (ja && ja.jointRadius) || 0.0105;
         var rb = (jb && jb.jointRadius) || 0.0095;
-        var r = Math.max(0.0078, (ra + rb) * 0.5 * 1.18 * VR_HAND_CHUB);
+        // v87-ar: in AR the mound keeps the anatomical
+        // radius too (no 1.18, no CHUB)
+        var r = arSessionLive ? Math.max(0.0078, (ra + rb) * 0.5)
+                              : Math.max(0.0078, (ra + rb) * 0.5 * 1.18 * VR_HAND_CHUB);
         var len = swr.distanceTo(stm);
         if (len < 0.004) return false;
         var cap = new THREE.CapsuleGeometry(r, len, 3, 12);
@@ -2279,6 +2288,53 @@
         var js = en.space.joints;
         return js ? (js[name] || null) : null;
       }
+      // v87-ar: the AR seat's render source — a joint's
+      // RAW tracked position (the very object the
+      // classifiers read), or null. The smoothed
+      // positions (en.smooth) are a visual-only lerp:
+      // in VR the trail it leaves is invisible, but in
+      // AR passthrough the drawn hand must sit exactly
+      // on the real one, and a moving hand's drawn copy
+      // lagged behind it by the smoothing's own lag.
+      function vrHandRawPos(en, name) {
+        var j = vrHandJoint(en, name);
+        return j ? j.position : null;
+      }
+      // v87-ar: the AR seat's palm frame — the palm
+      // volume seated on the tracked skeleton with the
+      // VR fitting's inflation taken out: origin at the
+      // WRIST joint; the length axis is wrist -> middle
+      // metacarpal at its true length (the hand's own
+      // size measure — the pinch ratios' S is the same
+      // line, read at the proximal); the width is the
+      // bare knuckle spread (index - pinky metacarpal,
+      // x1.0, not x1.19); the centre is the axis'
+      // midpoint (0.5, not 0.47), so the box spans
+      // wrist -> middle knuckle exactly and its
+      // wrist-end face centre IS the wrist joint; the
+      // thickness is his own model's slab ratio (0.394
+      // of the width — the hands7 note in the fitting
+      // below), clamped to a plausible palm. The basis
+      // is orthonormalised exactly as vrHandPalmFrame's
+      // is, so the bake (vrHandBuildPalm, in AR) and
+      // this fitting share one frame.
+      function vrHandPalmFrameAR(sim, smm, spm, swr) {
+        var X = new THREE.Vector3().copy(sim).sub(spm);
+        var Z = new THREE.Vector3().copy(smm).sub(swr);
+        if (X.lengthSq() < 1e-8 || Z.lengthSq() < 1e-8) return null;
+        var pwid = X.length();
+        var plen = Z.length();
+        var org = new THREE.Vector3().copy(swr).addScaledVector(Z, 0.5);
+        X.normalize(); Z.normalize();
+        var Y = new THREE.Vector3().crossVectors(Z, X);
+        X = new THREE.Vector3().crossVectors(Y, Z);
+        var m = new THREE.Matrix4().makeBasis(X, Y, Z);
+        return {
+          origin: org,
+          quat: new THREE.Quaternion().setFromRotationMatrix(m),
+          scale: new THREE.Vector3(pwid, Math.min(0.050, Math.max(0.020, pwid * 0.394)), plen)
+        };
+      }
       // build one hand's capsule segments from the smoothed
       // joint positions of its first tracked frame. Bone lengths
       // and joint radii are anatomical constants for a given
@@ -2315,7 +2371,12 @@
             if (len < 0.004) return;
             var mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 3, 12), vrHandSkinMat);
             mesh.visible = false;
-            made.push({ mesh: mesh, a: a, b: b, len: len });
+            // v87-ar: rBaked is the radius the geometry
+            // was built with (CHUB and the floor inside);
+            // rAnat is the anatomical radius without them
+            // — their ratio is the AR seat's per-segment
+            // correction, applied in updateVRRealHands
+            made.push({ mesh: mesh, a: a, b: b, len: len, rBaked: r, rAnat: (ra + rb) * 0.5 * taper });
           }
         }
         for (var m = 0; m < made.length; m++) en.space.add(made[m].mesh);
@@ -2561,6 +2622,15 @@
         return !!held;
       }
       function updateVRRealHands(now) {
+        // v87-ar: the AR seat — while an AR session runs,
+        // the fittings below read the RAW tracked joints
+        // with anatomical radii, so the drawn hand sits
+        // exactly on the real hand the passthrough shows.
+        // Outside AR every use of this flag reduces to
+        // the v86 values: the smoothed positions, the
+        // unit x/z scale, the VR palm frame — the
+        // approved VR hand ("perfeita") is untouched.
+        var arSeat = arSessionLive;
         // hands10: the destination label's text for this frame,
         // set by whichever hand is mid pinch-hold (below); the
         // plate at the top of the view shows it exactly while a
@@ -2629,7 +2699,16 @@
             if (en.segsBuilt) {
               for (var si = 0; si < en.segs.length; si++) {
                 var sg = en.segs[si];
-                var pa2 = en.smooth[sg.a], pb2 = en.smooth[sg.b];
+                // v87-ar: in AR the segment is fitted
+                // between the RAW joint positions (the
+                // smoothing trails a moving hand — a
+                // visible offset against the real hand)
+                // and its radius is corrected by its own
+                // anatomical/baked ratio, which cancels
+                // VR_HAND_CHUB exactly; in VR both reads
+                // are the v86 ones
+                var pa2 = arSeat ? vrHandRawPos(en, sg.a) : en.smooth[sg.a];
+                var pb2 = arSeat ? vrHandRawPos(en, sg.b) : en.smooth[sg.b];
                 if (!pa2 || !pb2) { sg.mesh.visible = false; continue; }
                 vrHandV1.copy(pa2).add(pb2).multiplyScalar(0.5);
                 vrHandV2.copy(pb2).sub(pa2);
@@ -2637,7 +2716,8 @@
                 if (dl < 1e-6) { sg.mesh.visible = false; continue; }
                 sg.mesh.position.copy(vrHandV1);
                 sg.mesh.quaternion.setFromUnitVectors(VR_HAND_UP, vrHandV2.multiplyScalar(1 / dl));
-                sg.mesh.scale.set(1, Math.min(1.15, Math.max(0.85, dl / sg.len)), 1);
+                var seatR = (arSeat && sg.rBaked > 0) ? sg.rAnat / sg.rBaked : 1;
+                sg.mesh.scale.set(seatR, Math.min(1.15, Math.max(0.85, dl / sg.len)), seatR);
                 sg.mesh.visible = true;
               }
             }
@@ -2647,10 +2727,14 @@
             // -> knuckles, thickness a proportion of the width;
             // axes from across the knuckles and wrist ->
             // knuckles, orthonormalised (as the old plate was)
-            var sim = en.smooth["index-finger-metacarpal"];
-            var smm = en.smooth["middle-finger-metacarpal"];
-            var spm = en.smooth["pinky-finger-metacarpal"];
-            var swr = en.smooth["wrist"];
+            // v87-ar: in AR the palm's four frame joints
+            // are the raw tracked positions, like the
+            // segments above (in VR these four reads are
+            // the v86 smoothed ones)
+            var sim = arSeat ? vrHandRawPos(en, "index-finger-metacarpal") : en.smooth["index-finger-metacarpal"];
+            var smm = arSeat ? vrHandRawPos(en, "middle-finger-metacarpal") : en.smooth["middle-finger-metacarpal"];
+            var spm = arSeat ? vrHandRawPos(en, "pinky-finger-metacarpal") : en.smooth["pinky-finger-metacarpal"];
+            var swr = arSeat ? vrHandRawPos(en, "wrist") : en.smooth["wrist"];
             if (sim && smm && spm && swr) {
               vrHandV1.copy(sim).add(smm).add(spm).multiplyScalar(1 / 3);
               vrHandV2.copy(sim).sub(spm);
@@ -2675,6 +2759,22 @@
                 en.palm.visible = true;
               } else en.palm.visible = false;
             } else en.palm.visible = false;
+            // v87-ar: in AR the fitting above is replaced
+            // by the seat's frame (vrHandPalmFrameAR —
+            // the frame the AR bake used): wrist at the
+            // wrist joint, the box spanning wrist ->
+            // middle knuckle at its true length and the
+            // bare knuckle spread for width, so the
+            // volume ends where the real palm ends
+            if (arSeat && sim && smm && spm && swr) {
+              var arFr = vrHandPalmFrameAR(sim, smm, spm, swr);
+              if (arFr) {
+                en.palm.position.copy(arFr.origin);
+                en.palm.quaternion.copy(arFr.quat);
+                en.palm.scale.copy(arFr.scale);
+                en.palm.visible = true;
+              } else en.palm.visible = false;
+            }
           } else {
             en.palm.visible = false;
             for (var si2 = 0; si2 < en.segs.length; si2++) en.segs[si2].mesh.visible = false;
@@ -4372,6 +4472,13 @@
           var savedApronVisible = apron.visible;
           apron.visible = false;
           arSessionLive = true;
+          // v87-ar: the palm's baked mound is framed for
+          // the session type that baked it (the VR frame
+          // / the AR seat frame) — a fresh AR session
+          // re-bakes it in the seat's frame on the first
+          // tracked frame, and the end listener below
+          // re-arms the VR bake the same way
+          for (var hb = 0; hb < vrRealHands.length; hb++) vrRealHands[hb].palmGeoBuilt = false;
           // v81-ar: every AR session opens with the building
           // and the floor hidden; the left stick click (see
           // updateVR) is what shows them
@@ -4400,6 +4507,9 @@
             // v78-ar: apron back, session flag off (see enterAR)
             apron.visible = savedApronVisible;
             arSessionLive = false;
+            // v87-ar: the palm bake re-arms for the next
+            // session's frame (see enterAR above)
+            for (var hb2 = 0; hb2 < vrRealHands.length; hb2++) vrRealHands[hb2].palmGeoBuilt = false;
             // v79-ar: out of the mini lab, whatever state the
             // session ended in — no markers, 1:1 scale
             arMiniLive = false;
@@ -4623,7 +4733,36 @@
          (and setMode's shell line with it): in the mini
          the shell is out; at full scale it follows
          arBldgShown exactly as before. Everything else
-         is v85's. */
+         is v85's.
+
+         v87-ar (Dec 20, Rodrigo's v86 test): the AR
+         hands, and hands in the mini. (1) THE SEAT: in
+         AR the drawn hands sat off his real hands —
+         the rendering fitted them from the SMOOTHED
+         joints (a visual-only lerp that trails a moving
+         hand) wearing the VR look's inflation (finger
+         radii x1.15, palm x1.19 / x1.04, centre 0.47).
+         In AR the hand pass now fits segments and palm
+         from the RAW frame joints, each segment's
+         radius corrected by its own anatomical/baked
+         ratio (CHUB cancelled exactly), and the palm
+         takes the seat frame (vrHandPalmFrameAR):
+         origin at the wrist joint, length wrist ->
+         middle knuckle at its true length, width the
+         bare knuckle spread, thickness his model's
+         0.394 slab ratio. VR is untouched — outside AR
+         every line reduces to the old values. (2) HAND
+         TOUCH: a tracked hand whose palm centre or
+         index/middle fingertip enters a ball's halo
+         latches it, through the controllers' own
+         contact path. (3) PINCH = TRANSPORT: a held
+         pinch (the hand pass's settled pinch state)
+         runs the A/B countdown on the same clock above
+         the ball. (4) PALMS TOGETHER = RETURN: both
+         palms pressed together (centres within the
+         controllers' 0.12 m, normals opposed) charge
+         the return hold, the "Mini" plate riding
+         between the palms. Everything else is v86's. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -4694,6 +4833,7 @@
       var arReturnGripL = new THREE.Vector3(), arReturnGripR = new THREE.Vector3(); // v85-ar: the return hold's pose temps (arMiniGripRef targets)
       var arReturnFaceQ = new THREE.Quaternion(), arReturnParentQ = new THREE.Quaternion(); // v86-ar: the return plate's billboard temps (the camera's and the parent's world quaternions)
       var arMiniGripL = new THREE.Vector3(), arMiniGripR = new THREE.Vector3();
+      var arHandPt = new THREE.Vector3(); // v87-ar: the mini hand-touch palm-centre test point (reference frame)
       (function buildArMiniMarkers() {
         arMiniGroup = new THREE.Group();
         arMiniGroup.visible = false;
@@ -4941,6 +5081,50 @@
       // the centre of the view (arReturnPlate) shows the
       // charge. This is the ONLY return trigger: the
       // squeeze read that stood here is removed.
+      // v87-ar: BOTH PALMS PRESSED TOGETHER — the hand
+      // equivalent of the controllers-together return
+      // (Rodrigo, Dec 20, 2026: "igual a gente já faz").
+      // Read from the tracked hand joints themselves —
+      // the frame joints the hand pass refreshes (one
+      // frame old here, the same lag the grips live
+      // with): each hand's palm centre (wrist -> middle
+      // metacarpal, halfway) within AR_RETURN_NEAR_M of
+      // the other — the controllers' own threshold —
+      // and the palms FACING each other: each palm's
+      // normal, the palm frame's own Y (wrist->knuckle
+      // crossed with the knuckle spread), pointing
+      // against the other's (dot < -0.3), so two hands
+      // merely near each other back-to-back or side by
+      // side do not charge the return. Returns the
+      // palms' midpoint in the reference frame
+      // (arHandPalmMid), or null.
+      var arHandPalmL = new THREE.Vector3(), arHandPalmR = new THREE.Vector3();
+      var arHandNormL = new THREE.Vector3(), arHandNormR = new THREE.Vector3();
+      var arHandPalmMid = new THREE.Vector3();
+      var arReturnHandMid = new THREE.Vector3();
+      var arHandPlateV = new THREE.Vector3();
+      var arHandTmpA = new THREE.Vector3(), arHandTmpB = new THREE.Vector3();
+      function arHandPalmFrame(en, centre, normal) {
+        if (!en || !en.handSourceLive || !en.frameJoints) return false;
+        var wr = en.frameJoints["wrist"], mm = en.frameJoints["middle-finger-metacarpal"];
+        var im = en.frameJoints["index-finger-metacarpal"], pm = en.frameJoints["pinky-finger-metacarpal"];
+        if (!wr || !mm || !im || !pm) return false;
+        centre.copy(wr.position).add(mm.position).multiplyScalar(0.5);
+        arHandTmpA.copy(im.position).sub(pm.position);
+        arHandTmpB.copy(mm.position).sub(wr.position);
+        normal.crossVectors(arHandTmpB, arHandTmpA);
+        return normal.lengthSq() > 1e-8;
+      }
+      function arHandPalmsTogether() {
+        var enL = vrRealHandsBySide["left"], enR = vrRealHandsBySide["right"];
+        if (!enL || !enR) return null;
+        if (!arHandPalmFrame(enL, arHandPalmL, arHandNormL)) return null;
+        if (!arHandPalmFrame(enR, arHandPalmR, arHandNormR)) return null;
+        if (arHandPalmL.distanceToSquared(arHandPalmR) > AR_RETURN_NEAR_M * AR_RETURN_NEAR_M) return null;
+        arHandNormL.normalize(); arHandNormR.normalize();
+        if (arHandNormL.dot(arHandNormR) > -0.3) return null;
+        return arHandPalmMid.copy(arHandPalmL).add(arHandPalmR).multiplyScalar(0.5);
+      }
       function arReturnGestureTick() {
         if (arMiniLive) {
           arMiniReturnT0 = 0; arMiniReturnProg = 0;
@@ -4966,14 +5150,27 @@
           var rdz = arReturnGripR.z - arReturnGripL.z;
           near = (rdx * rdx + rdy * rdy + rdz * rdz) <= AR_RETURN_NEAR_M * AR_RETURN_NEAR_M;
         }
+        // v87-ar: the hand equivalent — both palms
+        // pressed together (arHandPalmsTogether) charges
+        // the same hold on the same clock; the controller
+        // proximity above keeps precedence when both
+        // somehow read near at once
+        var handNear = false;
+        if (!near && arHandPalmsTogether()) {
+          handNear = true;
+          arReturnHandMid.copy(arHandPalmMid);
+        }
         var now = performance.now();
-        if (near) {
+        if (near || handNear) {
           if (!arMiniReturnT0) { arMiniReturnT0 = now; arMiniReturnProg = 0; }
           else {
             arMiniReturnProg = (now - arMiniReturnT0) / VR_PINCH_HOLD_MS;
             if (arMiniReturnProg >= 1) {
               arMiniReturnT0 = 0; arMiniReturnProg = 0;
-              if (arReturnPlate) vrPlateDraw(arReturnPlate, null, null);
+              // v87-ar: the plate goes home as it hides
+              // (the hand path may have parked it between
+              // the palms)
+              if (arReturnPlate) { vrPlateDraw(arReturnPlate, null, null); arReturnPlate.mesh.position.set(0, 0.02, -1.2); }
               arMiniEnter();
               return;
             }
@@ -4988,11 +5185,29 @@
             arReturnPlate.mesh.parent.getWorldQuaternion(arReturnParentQ).invert();
             camera.getWorldQuaternion(arReturnFaceQ);
             arReturnPlate.mesh.quaternion.copy(arReturnParentQ.multiply(arReturnFaceQ));
+            // v87-ar: on the hand path the plate rides
+            // BETWEEN THE PALMS — its world spot is the
+            // palms' midpoint, converted into the camera
+            // child's own frame; on the controller path
+            // it keeps its home position at the centre
+            // of the view
+            if (handNear) {
+              arHandPlateV.copy(arReturnHandMid);
+              rig.localToWorld(arHandPlateV);
+              camera.updateMatrixWorld();
+              camera.worldToLocal(arHandPlateV);
+              arReturnPlate.mesh.position.copy(arHandPlateV);
+            } else {
+              arReturnPlate.mesh.position.set(0, 0.02, -1.2);
+            }
             vrPlateDraw(arReturnPlate, "Mini", Math.max(0, Math.min(1, arMiniReturnProg)));
           }
         } else {
           arMiniReturnT0 = 0; arMiniReturnProg = 0;
           if (arReturnPlate && arReturnPlate.mesh.visible) vrPlateDraw(arReturnPlate, null, null);
+          // v87-ar: the plate goes home (the hand path
+          // may have parked it between the palms)
+          if (arReturnPlate) arReturnPlate.mesh.position.set(0, 0.02, -1.2);
         }
       }
       function arMiniTransport(i) {
@@ -5084,6 +5299,12 @@
       // read here, and a pinch in mini mode selects
       // nothing. While the manipulation runs, the
       // selection cannot fire.
+      // v87-ar: hands join the mini pass — a tracked
+      // hand TOUCHES a ball through the controllers' own
+      // contact path (below), and a held PINCH runs the
+      // A/B countdown on the same clock. The two-squeeze
+      // manipulation, the left-squeeze drag and the pen
+      // stay controller-only.
       // v81-ar: a ball a controller touches turns RED
       // (contact is computed with no squeeze held, so the
       // visitor sees the touch register before committing
@@ -5415,6 +5636,44 @@
             }
             if (contact >= 0) break;
           }
+          // ---- v87-ar: the same touch, by hand ----
+          // A tracked hand touches a ball when one of
+          // its test points — the palm centre (wrist ->
+          // middle metacarpal, halfway: the bare hand's
+          // grip point) or the index / middle fingertip
+          // — comes within the same halo the controllers
+          // use (touchR, just above). The points are the
+          // frame joints themselves, already in the
+          // reference frame the contact test works in,
+          // read from the hand pass's last refresh (the
+          // one-frame lag three.js's own state lives
+          // with). The result merges into the controller
+          // contact, so the latch, the paint and the
+          // countdown below treat a hand touch exactly
+          // like a controller touch; and this block sits
+          // where the controller contact sits — inside
+          // the no-manipulation branch, unreachable while
+          // a manipulation or a drag owns the frame.
+          var handContact = -1;
+          for (var hc = 0; hc < vrRealHands.length && handContact < 0; hc++) {
+            var hen = vrRealHands[hc];
+            if (!hen.handSourceLive || !hen.frameJoints) continue;
+            var hwJ = hen.frameJoints["wrist"], hmJ = hen.frameJoints["middle-finger-metacarpal"];
+            if (!hwJ || !hmJ) continue;
+            arHandPt.copy(hwJ.position).add(hmJ.position).multiplyScalar(0.5);
+            var hpts = [arHandPt,
+              hen.frameJoints["index-finger-tip"] ? hen.frameJoints["index-finger-tip"].position : null,
+              hen.frameJoints["middle-finger-tip"] ? hen.frameJoints["middle-finger-tip"].position : null];
+            for (var hp = 0; hp < hpts.length && handContact < 0; hp++) {
+              if (!hpts[hp]) continue;
+              for (var hm2 = 0; hm2 < arMiniMarkers.length; hm2++) {
+                arMiniMarkers[hm2].getWorldPosition(arMiniW);
+                rig.worldToLocal(arMiniW);
+                if (arMiniW.distanceTo(hpts[hp]) <= touchR) { handContact = hm2; break; }
+              }
+            }
+          }
+          if (contact < 0) contact = handContact;
           // ---- the latched selection (v83-ar) ----
           // A touch latches (the contact edge onto a
           // ball): the window opens, the countdown resets.
@@ -5440,7 +5699,20 @@
           if (arMiniSel >= 0) {
             var faceHeld = (arMiniFace.left && !arMiniPenActive.left) ||
               (arMiniFace.right && !arMiniPenActive.right);
-            if (faceHeld) {
+            // v87-ar: the hand equivalent of the A/B
+            // hold — a pinch held on either tracked hand
+            // (the hand pass's settled pinch state:
+            // tracked and pinching, not a fist, not
+            // gate-blocked) runs the same countdown on
+            // the same clock above the ball; releasing
+            // the pinch cancels the countdown only,
+            // exactly as releasing the button does
+            var pinchHeld = false;
+            for (var ph2 = 0; ph2 < vrRealHands.length; ph2++) {
+              var phe = vrRealHands[ph2];
+              if (phe.tracked && phe.pinching && !phe.fist && !phe.pinchGateBlock) { pinchHeld = true; break; }
+            }
+            if (faceHeld || pinchHeld) {
               if (!arMiniCountT0) arMiniCountT0 = now;
               countProg = (now - arMiniCountT0) / VR_PINCH_HOLD_MS;
               counting = true;

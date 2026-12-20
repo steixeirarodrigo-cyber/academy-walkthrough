@@ -170,6 +170,16 @@
       #vrBtnCard:focus-visible { outline: 2px solid #7db8ec; outline-offset: 2px; }
       #vrBtnCard svg { width: 19px; height: 19px; flex: none; }
       body.vr-ok #vrBtnCard { display: inline-flex; }
+      /* v88-ar: the card's entry button is the VR/AR
+         toggle now — it also shows when only AR is
+         offered (offering AR, the toggle's effective
+         next mode), and it carries both modes' icons:
+         data-next says which one shows */
+      body.ar-ok #vrBtnCard { display: inline-flex; }
+      #vrBtnCard .ic-ar, #vrBtn .ic-ar { display: none; }
+      #vrBtnCard[data-next="ar"] .ic-vr, #vrBtn[data-next="ar"] .ic-vr { display: none; }
+      #vrBtnCard[data-next="ar"] .ic-ar, #vrBtn[data-next="ar"] .ic-ar { display: block; }
+      #vrBtn svg { width: 19px; height: 19px; flex: none; }
       /* Enter AR (v75-ar): shown only when the browser offers
          immersive-ar (body.ar-ok is set by the script after
          isSessionSupported, the same way as vr-ok) */
@@ -184,9 +194,14 @@
       #arBtnCard:hover { background: rgba(47, 127, 208, 0.18); }
       #arBtnCard:focus-visible { outline: 2px solid #7db8ec; outline-offset: 2px; }
       #arBtnCard svg { width: 19px; height: 19px; flex: none; }
-      body.ar-ok #arBtnCard { display: inline-flex; }
+      /* v88-ar: the separate Enter AR card button is
+         retired — the one toggle button above swaps
+         between VR and AR, so this button never shows
+         (its element and binding stay in the page) */
+      body.ar-ok #arBtnCard { display: none; }
       #vrBtn { display: none; }
       body.vr-ok #vrBtn { display: inline-flex; }
+      body.ar-ok #vrBtn { display: inline-flex; } /* v88-ar: the bar's copy of the toggle shows for AR-only devices too */
       #vrBtnCard, #vrBtn { touch-action: manipulation; }
       #vrNote { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: #f2cd9e; text-align: center; }
       /* VR attempt feedback: hidden until Enter VR is pressed; shows
@@ -336,16 +351,17 @@
           </ul>
         </details>
         <button id="startBtn" type="button">Start walking</button>
-        <button id="vrBtnCard" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
-          Enter VR
+        <button id="vrBtnCard" type="button" data-next="vr">
+          <svg class="ic-vr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
+          <svg class="ic-ar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="3.2"/></svg>
+          <span class="xrLbl">Enter VR</span>
         </button>
         <button id="arBtnCard" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="3.2"/></svg>
           Enter AR
         </button>
         <p id="vrNote" hidden></p>
-        <p class="alt" id="buildTag">Version: v87-ar</p>
+        <p class="alt" id="buildTag">Version: v88-ar</p>
         <p class="alt">On a phone or tablet, use the joystick to move and drag to look. Or <button id="orbitLink" type="button">open the overview</button> instead.</p>
       </div>
     </div>
@@ -378,9 +394,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3"/><path d="M3 4v5h5"/></svg>
         <span class="lbl-long">Back to</span> start
       </button>
-      <button id="vrBtn" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
-        Enter VR
+      <button id="vrBtn" type="button" data-next="vr">
+        <svg class="ic-vr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5A2.5 2.5 0 0 1 5 6h14a2.5 2.5 0 0 1 2.5 2.5v4A3.5 3.5 0 0 1 18 16h-2.6a3.5 3.5 0 0 1-2.7-1.2L12 14l-.7.8A3.5 3.5 0 0 1 8.6 16H6a3.5 3.5 0 0 1-3.5-3.5v-4z"/><circle cx="7.5" cy="11" r="0.4" fill="currentColor"/><circle cx="16.5" cy="11" r="0.4" fill="currentColor"/></svg>
+        <svg class="ic-ar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><circle cx="12" cy="12" r="3.2"/></svg>
+        <span class="xrLbl">Enter VR</span>
       </button>
     </nav>
 
@@ -1345,10 +1362,13 @@
         var ja = vrHandJoint(en, "wrist"), jb = vrHandJoint(en, "thumb-metacarpal");
         var ra = (ja && ja.jointRadius) || 0.0105;
         var rb = (jb && jb.jointRadius) || 0.0095;
-        // v87-ar: in AR the mound keeps the anatomical
-        // radius too (no 1.18, no CHUB)
-        var r = arSessionLive ? Math.max(0.0078, (ra + rb) * 0.5)
-                              : Math.max(0.0078, (ra + rb) * 0.5 * 1.18 * VR_HAND_CHUB);
+        // v88-ar: the mound takes the VR radius in
+        // AR too (x 1.18 x CHUB — the thick hand;
+        // v87-ar's anatomical mound read as thin as
+        // the rest of that hand), so the expression is
+        // the one v87 used for VR, for both session
+        // types; outside AR nothing changes
+        var r = Math.max(0.0078, (ra + rb) * 0.5 * 1.18 * VR_HAND_CHUB);
         var len = swr.distanceTo(stm);
         if (len < 0.004) return false;
         var cap = new THREE.CapsuleGeometry(r, len, 3, 12);
@@ -2318,6 +2338,18 @@
       // is orthonormalised exactly as vrHandPalmFrame's
       // is, so the bake (vrHandBuildPalm, in AR) and
       // this fitting share one frame.
+      // v88-ar: the frame's SEAT is v87's (origin at
+      // the axis midpoint, the wrist-end face at the
+      // wrist joint less the length growth below),
+      // but the SCALE the frame returns now takes the
+      // VR fitting's proportions — v87 returned the
+      // bare spread and the 0.394 slab, and the palm
+      // read thin next to his real one: width = the
+      // knuckle spread x 1.19, thickness = VR's slab
+      // formula on the widened width (0.522, clamps
+      // 0.0330-0.0581), length = wrist -> middle
+      // metacarpal x 1.04 — the same numbers
+      // vrHandPalmFrame and the VR fitting use.
       function vrHandPalmFrameAR(sim, smm, spm, swr) {
         var X = new THREE.Vector3().copy(sim).sub(spm);
         var Z = new THREE.Vector3().copy(smm).sub(swr);
@@ -2332,7 +2364,13 @@
         return {
           origin: org,
           quat: new THREE.Quaternion().setFromRotationMatrix(m),
-          scale: new THREE.Vector3(pwid, Math.min(0.050, Math.max(0.020, pwid * 0.394)), plen)
+          // v88-ar: VR's proportions (see the frame's
+          // header): width x1.19, thickness the VR
+          // slab on the widened width, length x1.04 —
+          // the growth is symmetric about the seat's
+          // axes, so the volume's centre line and the
+          // segment endpoints do not move
+          scale: new THREE.Vector3(pwid * 1.19, Math.min(0.0581, Math.max(0.0330, pwid * 1.19 * 0.522)), plen * 1.04)
         };
       }
       // build one hand's capsule segments from the smoothed
@@ -2702,11 +2740,13 @@
                 // v87-ar: in AR the segment is fitted
                 // between the RAW joint positions (the
                 // smoothing trails a moving hand — a
-                // visible offset against the real hand)
-                // and its radius is corrected by its own
-                // anatomical/baked ratio, which cancels
-                // VR_HAND_CHUB exactly; in VR both reads
-                // are the v86 ones
+                // visible offset against the real hand);
+                // in VR both reads are the v86 ones.
+                // v88-ar: the radius correction's target
+                // is the VR hand's own radius (below) —
+                // v87 cancelled VR_HAND_CHUB exactly and
+                // the anatomical capsules read thin
+                // against his real hand
                 var pa2 = arSeat ? vrHandRawPos(en, sg.a) : en.smooth[sg.a];
                 var pb2 = arSeat ? vrHandRawPos(en, sg.b) : en.smooth[sg.b];
                 if (!pa2 || !pb2) { sg.mesh.visible = false; continue; }
@@ -2716,7 +2756,18 @@
                 if (dl < 1e-6) { sg.mesh.visible = false; continue; }
                 sg.mesh.position.copy(vrHandV1);
                 sg.mesh.quaternion.setFromUnitVectors(VR_HAND_UP, vrHandV2.multiplyScalar(1 / dl));
-                var seatR = (arSeat && sg.rBaked > 0) ? sg.rAnat / sg.rBaked : 1;
+                // v88-ar: the AR target radius is the
+                // VR formula itself — the floor, then
+                // anatomical x VR_HAND_CHUB — so the
+                // drawn fingers are as thick as the
+                // approved VR hand's (and as his real
+                // ones). With the shipped bake rBaked
+                // already equals that formula, so the
+                // ratio is 1; writing the formula keeps
+                // it pegged if the bake constants move.
+                // In VR the scale stays (1, y, 1) as
+                // always — the geometry IS the radius.
+                var seatR = (arSeat && sg.rBaked > 0) ? Math.max(0.0078, sg.rAnat * VR_HAND_CHUB) / sg.rBaked : 1;
                 sg.mesh.scale.set(seatR, Math.min(1.15, Math.max(0.85, dl / sg.len)), seatR);
                 sg.mesh.visible = true;
               }
@@ -2763,9 +2814,10 @@
             // by the seat's frame (vrHandPalmFrameAR —
             // the frame the AR bake used): wrist at the
             // wrist joint, the box spanning wrist ->
-            // middle knuckle at its true length and the
-            // bare knuckle spread for width, so the
-            // volume ends where the real palm ends
+            // middle knuckle; v88-ar: at the VR hand's
+            // proportions (width x1.19, length x1.04,
+            // the VR slab for thickness) — thick like
+            // the real palm it sits on
             if (arSeat && sim && smm && spm && swr) {
               var arFr = vrHandPalmFrameAR(sim, smm, spm, swr);
               if (arFr) {
@@ -4256,6 +4308,70 @@
       var vrMsg = document.getElementById("vrMsg");
       var vrNote = document.getElementById("vrNote");
       var vrBusy = false;
+      // v88-ar: ONE entry toggles VR <-> AR (Rodrigo,
+      // Dec 20, 2026: "Mesma rotina. Aperta e troca
+      // entre VR / AR"). The initial default is VR:
+      // xrNextMode starts at "vr", and the moment a
+      // session of one mode is presenting, the toggle
+      // offers the OTHER mode (xrServed, called on
+      // each entry's success path) — the same press,
+      // the same routine, alternating. xrSupported is
+      // filled in by the two isSessionSupported checks
+      // (VR's below, checkArSupport in the AR section);
+      // on a device offering only one mode the toggle
+      // simply offers that mode (xrEffectiveNext).
+      var xrSupported = { vr: false, ar: false };
+      var xrNextMode = "vr";
+      var xrPendingSwitch = false;
+      var xrLastToggleAt = 0;
+      function xrEffectiveNext() {
+        if (xrNextMode === "vr" && !xrSupported.vr && xrSupported.ar) return "ar";
+        if (xrNextMode === "ar" && !xrSupported.ar && xrSupported.vr) return "vr";
+        return xrNextMode;
+      }
+      function xrRefreshToggle() {
+        var next = xrEffectiveNext();
+        var lbl = next === "ar" ? "Enter AR" : "Enter VR";
+        var btns = [vrBtn, vrBtnCard];
+        for (var bi = 0; bi < btns.length; bi++) {
+          var b = btns[bi];
+          if (!b) continue;
+          b.setAttribute("data-next", next);
+          var s = b.querySelector(".xrLbl");
+          if (s) s.textContent = lbl;
+        }
+      }
+      // a session of `mode` is presenting: the toggle
+      // now offers the other mode
+      function xrServed(mode) {
+        xrNextMode = mode === "vr" ? "ar" : "vr";
+        xrRefreshToggle();
+      }
+      // The toggle press. WebXR allows ONE immersive
+      // session at a time, so a press that lands while
+      // the other mode is live ends that session and
+      // lets its end listener start the offered mode
+      // (xrPendingSwitch) — end first, then start,
+      // underneath the same press. The 600 ms debounce
+      // keeps the click that trails a pointerdown (the
+      // buttons bind both, the established pattern)
+      // from reading as a second press; the chained
+      // call from an end listener passes `chained` and
+      // skips it.
+      function enterXR(chained) {
+        if (!navigator.xr) return;
+        var now = performance.now();
+        if (!chained && now - xrLastToggleAt < 600) return;
+        xrLastToggleAt = now;
+        var sess = null;
+        try { sess = renderer.xr.getSession(); } catch (e) { sess = null; }
+        if (sess && renderer.xr.isPresenting) {
+          xrPendingSwitch = true;
+          try { sess.end(); } catch (e) { xrPendingSwitch = false; }
+          return;
+        }
+        if (xrEffectiveNext() === "ar") enterAR(); else enterVR();
+      }
       function showVrMsg(text) {
         if (!vrMsg) return;
         if (text) { vrMsg.textContent = text; vrMsg.classList.add("show"); }
@@ -4312,15 +4428,21 @@
               // leaving VR re-arms the buttons for the next press
               vrBusy = false;
               showVrMsg(null);
+              // v88-ar: a toggle press during the
+              // session asked for the other mode — now
+              // that this session is fully ended, start
+              // it (see enterXR)
+              if (xrPendingSwitch) { xrPendingSwitch = false; enterXR(true); }
             });
             var p = null;
             try { p = renderer.xr.setSession(session); } catch (e) { p = null; }
             if (p && p.then) {
-              return p.then(function () { showVrMsg(null); }, function (err) {
+              return p.then(function () { xrServed("vr"); showVrMsg(null); }, function (err) {
                 try { session.end(); } catch (e) {}
                 throw err;
               });
             }
+            xrServed("vr");
             showVrMsg(null);
           }).catch(function (err) {
             if (!isRetry) return begin("local", 1.65, true);
@@ -4343,11 +4465,16 @@
       // per press, and a failed attempt re-arms the button.
       function bindVrButton(btn) {
         if (!btn) return;
+        // v88-ar: the press goes to the toggle
+        // dispatcher (enterXR) — VR first, then the
+        // other mode, alternating; the debounce inside
+        // keeps this pointerdown/click pair to one
+        // toggle per press, as vrBusy did for enterVR
         btn.addEventListener("pointerdown", function (e) {
           if (e.button !== undefined && e.button !== 0) return;
-          enterVR();
+          enterXR();
         });
-        btn.addEventListener("click", enterVR);
+        btn.addEventListener("click", function () { enterXR(); });
       }
       bindVrButton(vrBtn);
       bindVrButton(vrBtnCard);
@@ -4355,6 +4482,7 @@
         navigator.xr.isSessionSupported("immersive-vr").then(function (ok) {
           if (!ok) return;
           document.body.classList.add("vr-ok");
+          xrSupported.vr = true; xrRefreshToggle(); // v88-ar: the toggle's support table
           // A positively known dead end — embedded AND the host page
           // withholds the XR permission: warn before the press, so
           // the button is never tried in a view where it cannot work.
@@ -4540,6 +4668,11 @@
             // leaving AR re-arms the buttons for the next press
             arBusy = false;
             showVrMsg(null);
+            // v88-ar: a toggle press during the session
+            // asked for the other mode — start it now
+            // that this session is fully ended (see
+            // enterXR)
+            if (xrPendingSwitch) { xrPendingSwitch = false; enterXR(true); }
           });
           var p = null;
           try { p = renderer.xr.setSession(session); } catch (e) { p = null; }
@@ -4549,12 +4682,14 @@
               // placed (arMiniEnter, above) — nothing else to
               // move; the visitor walks around it and
               // pinches a marker to travel (updateArMini).
+              xrServed("ar");
               showVrMsg(null);
             }, function (err) {
               try { session.end(); } catch (e) {}
               throw err;
             });
           }
+          xrServed("ar");
           showVrMsg(null);
         }).then(function () {}, failAR);
       }
@@ -4575,6 +4710,7 @@
         navigator.xr.isSessionSupported("immersive-ar").then(function (ok) {
           if (!ok) return;
           document.body.classList.add("ar-ok");
+          xrSupported.ar = true; xrRefreshToggle(); // v88-ar: the toggle's support table
         }).catch(function () { /* no AR here — button stays hidden */ });
       }
       checkArSupport();
@@ -4762,7 +4898,41 @@
          palms pressed together (centres within the
          controllers' 0.12 m, normals opposed) charge
          the return hold, the "Mini" plate riding
-         between the palms. Everything else is v86's. */
+         between the palms. Everything else is v86's.
+
+         v88-ar (Dec 20, Rodrigo's v87 test): three
+         things. (1) THE AR HAND IS THICK AGAIN: the
+         v87 seat landed but the anatomical radii read
+         thin against his real hand ("faz ela
+         grossinha como a mao real") — in AR the
+         segments now wear the VR radius (anatomical x
+         VR_HAND_CHUB), the seat palm takes VR's
+         proportions (width x1.19, thickness the 0.522
+         slab, length x1.04) and the mound bakes at
+         the VR radius; the seat's axes and endpoints
+         do not move, and outside AR every line
+         reduces to v87's. (2) PALMS TOGETHER FIXED:
+         v87's opposed-normals test could never pass
+         on real tracked hands — the palm cross
+         product is a pseudovector over a mirrored
+         joint layout, so it names the back of the
+         right hand and the palm of the left and the
+         two come out equal when the palms press (the
+         headless fixture's left hand was a rotated
+         right hand, which hid it). The test now uses
+         a handedness-corrected palm-facing direction
+         per hand and faces each palm at the other
+         along the centres' separation, on its own
+         distance (AR_PALMS_NEAR_M). (3) THE ENTRY
+         TOGGLE: the initial default is VR and the
+         same press swaps VR <-> AR ("mesma rotina.
+         aperta e troca") — one entry button offers
+         VR first, then the other mode once a session
+         is presenting, and a press landing mid-
+         session ends it and starts the offered mode
+         underneath. The separate Enter AR card
+         button is retired from view. Everything else
+         is v87's. */
       var AR_MINI_K = 30;           // rig scale: the lab at 1:30
       var AR_MINI_DIST = 1.9;       // mini centre, metres ahead of the start
       var AR_MINI_TABLE = 0.85;     // mini floor height in the room, metres
@@ -4830,6 +5000,8 @@
       var arMiniReturnT0 = 0; // v83-ar: the full-scale return hold's start (v85-ar: the hold is controller proximity now, read in tick — see arReturnGestureTick)
       var arMiniReturnProg = 0; // v84-ar: the return hold's progress 0..1, drawn on arReturnPlate (the hold itself is read in tick — see arReturnGestureTick)
       var AR_RETURN_NEAR_M = 0.12; // v85-ar: the return hold's proximity threshold — the two controllers held together, metres (reference frame)
+      var AR_PALMS_NEAR_M = 0.15; // v88-ar: the palms-together return's own centre distance — the two palm centres (wrist <-> middle knuckle, halfway) within this, metres (reference frame); pressed skeletal planes sit ~0.03 apart, the slack covers a cupped or offset press, and the facing test below carries the discrimination
+      var AR_PALMS_FACE_DOT = 0.5; // v88-ar: each palm must face the other within ~60 degrees (the dot of its facing direction with the centres' separation, signed per side)
       var arReturnGripL = new THREE.Vector3(), arReturnGripR = new THREE.Vector3(); // v85-ar: the return hold's pose temps (arMiniGripRef targets)
       var arReturnFaceQ = new THREE.Quaternion(), arReturnParentQ = new THREE.Quaternion(); // v86-ar: the return plate's billboard temps (the camera's and the parent's world quaternions)
       var arMiniGripL = new THREE.Vector3(), arMiniGripR = new THREE.Vector3();
@@ -5098,13 +5270,46 @@
       // side do not charge the return. Returns the
       // palms' midpoint in the reference frame
       // (arHandPalmMid), or null.
+      // v88-ar: THAT NORMAL TEST WAS WRONG on real
+      // hands — it never fired on Rodrigo's Quest. The
+      // cross product is a pseudovector and the tracked
+      // joint layout is mirrored between the hands:
+      // worked through by hand, for mirror-symmetric
+      // pressed palms it lands on the BACK of the right
+      // hand and on the PALM of the left, so the two
+      // vectors come out EQUAL (dot ~= +1) and the
+      // opposed test can never pass — while two hands
+      // side by side, both palms down, score ~= -1 and
+      // would have fired. (The headless fixture stood
+      // a rotated right hand in for the left, which is
+      // why the probe passed.) The test below is built
+      // differently: arHandPalmFrame returns each
+      // hand's PALM-FACING direction with the mirror
+      // corrected (the right hand's raw cross is
+      // negated), and the palms count as facing when
+      // each one faces the OTHER along the centres'
+      // separation — the left palm along it, the right
+      // palm against it, each within the
+      // AR_PALMS_FACE_DOT cone. Side-by-side hands
+      // face the same way and score ~0; back-to-back
+      // hands face away and fail both dots; two hands
+      // reaching for the same piece do not hold the
+      // pose inside the cone for the charge's second.
       var arHandPalmL = new THREE.Vector3(), arHandPalmR = new THREE.Vector3();
       var arHandNormL = new THREE.Vector3(), arHandNormR = new THREE.Vector3();
       var arHandPalmMid = new THREE.Vector3();
       var arReturnHandMid = new THREE.Vector3();
       var arHandPlateV = new THREE.Vector3();
       var arHandTmpA = new THREE.Vector3(), arHandTmpB = new THREE.Vector3();
-      function arHandPalmFrame(en, centre, normal) {
+      // v88-ar: the frame helper now returns the
+      // hand's PALM-FACING direction in palmDir: the
+      // raw cross (wrist->knuckle x knuckle spread) is
+      // the palm direction for the LEFT hand and the
+      // back-of-hand direction for the RIGHT (the
+      // mirrored joint layout — see the header note),
+      // so the right hand's is negated and palmDir
+      // means the same anatomical thing for both
+      function arHandPalmFrame(en, side, centre, palmDir) {
         if (!en || !en.handSourceLive || !en.frameJoints) return false;
         var wr = en.frameJoints["wrist"], mm = en.frameJoints["middle-finger-metacarpal"];
         var im = en.frameJoints["index-finger-metacarpal"], pm = en.frameJoints["pinky-finger-metacarpal"];
@@ -5112,17 +5317,33 @@
         centre.copy(wr.position).add(mm.position).multiplyScalar(0.5);
         arHandTmpA.copy(im.position).sub(pm.position);
         arHandTmpB.copy(mm.position).sub(wr.position);
-        normal.crossVectors(arHandTmpB, arHandTmpA);
-        return normal.lengthSq() > 1e-8;
+        palmDir.crossVectors(arHandTmpB, arHandTmpA);
+        if (palmDir.lengthSq() < 1e-8) return false;
+        palmDir.normalize();
+        if (side === "right") palmDir.negate();
+        return true;
       }
       function arHandPalmsTogether() {
         var enL = vrRealHandsBySide["left"], enR = vrRealHandsBySide["right"];
         if (!enL || !enR) return null;
-        if (!arHandPalmFrame(enL, arHandPalmL, arHandNormL)) return null;
-        if (!arHandPalmFrame(enR, arHandPalmR, arHandNormR)) return null;
-        if (arHandPalmL.distanceToSquared(arHandPalmR) > AR_RETURN_NEAR_M * AR_RETURN_NEAR_M) return null;
-        arHandNormL.normalize(); arHandNormR.normalize();
-        if (arHandNormL.dot(arHandNormR) > -0.3) return null;
+        if (!arHandPalmFrame(enL, "left", arHandPalmL, arHandNormL)) return null;
+        if (!arHandPalmFrame(enR, "right", arHandPalmR, arHandNormR)) return null;
+        // the separation between the palm centres is
+        // the test's own axis (arHandTmpA): within
+        // AR_PALMS_NEAR_M, and each palm facing the
+        // other along it — the left palm along the
+        // separation, the right palm against it, each
+        // inside the AR_PALMS_FACE_DOT cone. The axes
+        // are the stable ones (wrist and the knuckle
+        // row): a few millimetres of tracking noise
+        // moves the dots by hundredths, far inside the
+        // cone's slack
+        arHandTmpA.copy(arHandPalmR).sub(arHandPalmL);
+        var pd2 = arHandTmpA.lengthSq();
+        if (pd2 > AR_PALMS_NEAR_M * AR_PALMS_NEAR_M || pd2 < 1e-10) return null;
+        arHandTmpA.multiplyScalar(1 / Math.sqrt(pd2));
+        if (arHandNormL.dot(arHandTmpA) < AR_PALMS_FACE_DOT) return null;
+        if (arHandNormR.dot(arHandTmpA) > -AR_PALMS_FACE_DOT) return null;
         return arHandPalmMid.copy(arHandPalmL).add(arHandPalmR).multiplyScalar(0.5);
       }
       function arReturnGestureTick() {
